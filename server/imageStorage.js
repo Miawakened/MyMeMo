@@ -1,20 +1,54 @@
-
 const fs = require("fs/promises");
 const path = require("path");
 const crypto = require("crypto");
+const {
+  S3Client,
+  PutObjectCommand,
+  GetObjectCommand,
+  DeleteObjectCommand,
+} = require("@aws-sdk/client-s3");
 const { ApiError } = require("./middleware");
+const config = require("./config");
 
 const uploadDirectory = path.join(__dirname, "uploads");
+const storageMode = config.imageStorage;
+
+if (!["local", "r2"].includes(storageMode)) {
+  throw new Error('IMAGE_STORAGE must be either "local" or "r2".');
+}
+
+let r2Client = null;
+
+if (storageMode === "r2") {
+  const missingSettings = [
+    ["R2_ACCOUNT_ID", config.r2AccountId],
+    ["R2_BUCKET_NAME", config.r2BucketName],
+    ["R2_ACCESS_KEY_ID", config.r2AccessKeyId],
+    ["R2_SECRET_ACCESS_KEY", config.r2SecretAccessKey],
+  ]
+    .filter(([, value]) => !value)
+    .map(([name]) => name);
+
+  if (missingSettings.length > 0) {
+    throw new Error(`Missing R2 settings: ${missingSettings.join(", ")}`);
+  }
+
+  r2Client = new S3Client({
+    region: "auto",
+    endpoint: `https://${config.r2AccountId}.r2.cloudflarestorage.com`,
+    credentials: {
+      accessKeyId: config.r2AccessKeyId,
+      secretAccessKey: config.r2SecretAccessKey,
+    },
+  });
+}
 
 function detectImageType(buffer) {
   const pngSignature = Buffer.from([
     0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
   ]);
 
-  if (
-    buffer.length >= 8 &&
-    buffer.subarray(0, 8).equals(pngSignature)
-  ) {
+  if (buffer.length >= 8 && buffer.subarray(0, 8).equals(pngSignature)) {
     return { mimeType: "image/png", extension: "png" };
   }
 
@@ -40,26 +74,35 @@ function detectImageType(buffer) {
 
 async function saveImage(file) {
   const detectedType = detectImageType(file.buffer);
-
   const hasGenericMimeType = file.mimetype === "application/octet-stream";
 
   if (
     !detectedType ||
     (!hasGenericMimeType && detectedType.mimeType !== file.mimetype)
   ) {
-        throw new ApiError(
+    throw new ApiError(
       400,
       "INVALID_IMAGE_CONTENT",
       "The uploaded file is not a valid JPEG, PNG, or WebP image."
     );
   }
 
-  await fs.mkdir(uploadDirectory, { recursive: true });
-
   const imageKey = `${crypto.randomUUID()}.${detectedType.extension}`;
-  const filePath = path.join(uploadDirectory, imageKey);
 
-  await fs.writeFile(filePath, file.buffer, { flag: "wx" });
+  if (storageMode === "r2") {
+    await r2Client.send(
+      new PutObjectCommand({
+        Bucket: config.r2BucketName,
+        Key: imageKey,
+        Body: file.buffer,
+        ContentType: detectedType.mimeType,
+      })
+    );
+  } else {
+    await fs.mkdir(uploadDirectory, { recursive: true });
+    const filePath = path.join(uploadDirectory, imageKey);
+    await fs.writeFile(filePath, file.buffer, { flag: "wx" });
+  }
 
   return {
     imageKey,
@@ -68,11 +111,20 @@ async function saveImage(file) {
 }
 
 async function deleteImage(imageKey) {
-  if (!/^[0-9a-f-]{36}\.(jpg|png|webp)$/i.test(imageKey)) {
+  if (!/^[0-9a-f-]{36}\.(jpg|png|webp)$/i.test(imageKey || "")) {
     return;
   }
 
-  await fs.rm(path.join(uploadDirectory, imageKey), { force: true });
+  if (storageMode === "r2") {
+    await r2Client.send(
+      new DeleteObjectCommand({
+        Bucket: config.r2BucketName,
+        Key: imageKey,
+      })
+    );
+  } else {
+    await fs.rm(path.join(uploadDirectory, imageKey), { force: true });
+  }
 }
 
 async function readImage(imageKey) {
@@ -82,16 +134,41 @@ async function readImage(imageKey) {
 
   let buffer;
 
-  try {
-    buffer = await fs.readFile(path.join(uploadDirectory, imageKey));
-  } catch (error) {
-    if (error.code === "ENOENT") {
-      throw new ApiError(404, "IMAGE_NOT_FOUND", "Image not found.");
+  if (storageMode === "r2") {
+    try {
+      const response = await r2Client.send(
+        new GetObjectCommand({
+          Bucket: config.r2BucketName,
+          Key: imageKey,
+        })
+      );
+
+      buffer = Buffer.from(await response.Body.transformToByteArray());
+    } catch (error) {
+      if (
+        error.name === "NoSuchKey" ||
+        error.name === "NotFound" ||
+        error.$metadata?.httpStatusCode === 404
+      ) {
+        throw new ApiError(404, "IMAGE_NOT_FOUND", "Image not found.");
+      }
+
+      throw error;
     }
-    throw error;
+  } else {
+    try {
+      buffer = await fs.readFile(path.join(uploadDirectory, imageKey));
+    } catch (error) {
+      if (error.code === "ENOENT") {
+        throw new ApiError(404, "IMAGE_NOT_FOUND", "Image not found.");
+      }
+
+      throw error;
+    }
   }
 
   const detectedType = detectImageType(buffer);
+
   if (!detectedType) {
     throw new ApiError(404, "IMAGE_NOT_FOUND", "Image not found.");
   }
