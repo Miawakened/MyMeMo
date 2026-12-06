@@ -4,6 +4,8 @@ import { createSlice } from '@reduxjs/toolkit';
 const initialState = {
 
   topics: {},
+  accountTopics: {},
+
 };
 
 const topicsSlice = createSlice({
@@ -21,6 +23,15 @@ const topicsSlice = createSlice({
         icon,
         quizIds: [],
       };
+    },
+
+    setAccountTopics: (state, action) => {
+      state.accountTopics = Object.fromEntries(
+        action.payload.map((topic) => [
+          topic.id,
+          { ...topic, quizIds: [] },
+        ])
+      );
     },
 
     updateTopicIcon: (state, action) => {
@@ -57,10 +68,27 @@ const topicsSlice = createSlice({
         topic.quizIds = topic.quizIds.filter((id) => id !== quizId);
       }
     },
+    clearGuestTopics: (state) => {
+      state.topics = {};
+    },
 
+    clearAccountTopics: (state) => {
+      state.accountTopics = {};
+    },
   },
 });
 
-export const { addTopic, addQuizId, updateTopicIcon, deleteTopic, removeQuizId, updateTopicName } = topicsSlice.actions;
-export default topicsSlice.reducer; 
+export const {
+  addTopic,
+  addQuizId,
+  setAccountTopics,
+  updateTopicIcon,
+  deleteTopic,
+  removeQuizId,
+  updateTopicName,
+  clearGuestTopics,
+  clearAccountTopics
+} = topicsSlice.actions;export default topicsSlice.reducer; 
 export const selectTopics = (state) => state.topics.topics;
+export const selectAccountTopics = (state) =>
+  state.topics.accountTopics || {};

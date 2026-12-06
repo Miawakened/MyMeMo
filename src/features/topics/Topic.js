@@ -1,24 +1,87 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { useDispatch, useSelector } from "react-redux";
-import { Link, useParams, Navigate,useNavigate } from "react-router-dom";
+import {
+  Link,
+  useParams,
+  Navigate,
+  useNavigate,
+  useOutletContext,
+} from "react-router-dom";
 import ROUTES from "../../app/routes";
-import { selectTopics, updateTopicIcon, deleteTopic, updateTopicName} from "./topicsSlice";
-import { selectQuizzes, deleteQuiz } from "../quizzes/quizzesSlice";
+import {
+  selectTopics,
+  selectAccountTopics,
+  setAccountTopics,
+  updateTopicIcon,
+  deleteTopic,
+  updateTopicName,
+} from "./topicsSlice";
+import {
+  selectQuizzes,
+  selectAccountQuizzes,
+  setAccountQuizzes,
+  deleteQuiz,
+} from "../quizzes/quizzesSlice";
 import { deleteCard } from "../cards/cardsSlice";
 import { ALL_ICONS } from "../../data/icons";
+import { accountApiFetch } from "../../utils/accountApiFetch";
 import { processImageFile } from "../../utils/imageUpload";
+import { requestErrorMessage } from "../../utils/requestErrorMessage";
 
 export default function Topic() {
-  const topics = useSelector(selectTopics);
-  const quizzes = useSelector(selectQuizzes);
+  const { currentUser, authLoading, apiUrl, showSaveNotice } = useOutletContext();
+  const guestTopics = useSelector(selectTopics);
+  const accountTopics = useSelector(selectAccountTopics);
+  const topics = currentUser ? accountTopics : guestTopics;
+  const guestQuizzes = useSelector(selectQuizzes);
+const accountQuizzes = useSelector(selectAccountQuizzes);
+const quizzes = currentUser ? accountQuizzes : guestQuizzes;
   const { topicId } = useParams();
   const topic = topics[topicId];
   const dispatch = useDispatch();
   const navigate = useNavigate();
 const [showImageOptions, setShowImageOptions] = useState(false);
 const [pendingTopicIcon, setPendingTopicIcon] = useState(null);
+const [selectedImageFile, setSelectedImageFile] = useState(null);
+const [isSavingImage, setIsSavingImage] = useState(false);
+const [imageSaveError, setImageSaveError] = useState("");
 const [isEditingTopicName, setIsEditingTopicName] = useState(false);
 const [topicNameDraft, setTopicNameDraft] = useState(topic?.name || "");
+const [topicActionError, setTopicActionError] = useState("");
+
+
+useEffect(() => {
+  if (!currentUser || authLoading) return;
+
+  let cancelled = false;
+
+  const loadAccountQuizzes = async () => {
+    try {
+      const response = await accountApiFetch(`${apiUrl}/api/quizzes`, {
+        credentials: "include",
+      });
+      const data = await response.json();
+
+      if (!response.ok) {
+        throw new Error(data.error?.message || "Could not load quizzes.");
+      }
+
+      if (!cancelled) {
+        dispatch(setAccountQuizzes(data.quizzes));
+      }
+    } catch (error) {
+      if (!cancelled) {
+        setTopicActionError(requestErrorMessage(error, "Could not load quizzes."));
+      }
+    }
+  };
+
+  loadAccountQuizzes();
+
+  return () => {
+    cancelled = true;
+  };
+}, [currentUser, authLoading, apiUrl, dispatch]);
 
 const handleTopicImageUpload = async (event) => {
   const input = event.currentTarget;
@@ -29,27 +92,115 @@ const handleTopicImageUpload = async (event) => {
   try {
     const processedImage = await processImageFile(file);
     setPendingTopicIcon(processedImage);
+    setSelectedImageFile(file);
   } catch (error) {
     window.alert(error.message);
     input.value = "";
   }
 };
 
-const handleDeleteTopic = () => {
+const handleSaveTopicImage = async () => {
+  if (!pendingTopicIcon) return;
+
+  if (!currentUser) {
+    dispatch(updateTopicIcon({ topicId, icon: pendingTopicIcon }));
+    setPendingTopicIcon(null);
+    setSelectedImageFile(null);
+    setShowImageOptions(false);
+    showSaveNotice("Topic image saved on this device.");
+    return;
+  }
+
+  setIsSavingImage(true);
+  setImageSaveError("");
+
+  try {
+    let response;
+
+    if (selectedImageFile) {
+      const formData = new FormData();
+      formData.append("image", selectedImageFile);
+
+      response = await accountApiFetch(`${apiUrl}/api/topics/${topicId}/image`, {
+        method: "POST",
+        credentials: "include",
+        body: formData,
+      });
+    } else {
+      response = await accountApiFetch(`${apiUrl}/api/topics/${topicId}/icon`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify({ icon: pendingTopicIcon }),
+      });
+    }
+
+    const data = await response.json();
+
+    if (!response.ok) {
+      throw new Error(data.error?.message || "Could not save the topic image.");
+    }
+
+    const updatedTopics = Object.values(accountTopics).map((item) =>
+      item.id === topicId ? { ...item, ...data.topic } : item
+    );
+    dispatch(setAccountTopics(updatedTopics));
+
+    setPendingTopicIcon(null);
+    setSelectedImageFile(null);
+    setShowImageOptions(false);
+    showSaveNotice("Topic image saved to your account.");
+  } catch (error) {
+    setImageSaveError(requestErrorMessage(error, "Could not save the topic image."));
+  } finally {
+    setIsSavingImage(false);
+  }
+};
+
+const handleDeleteTopic = async () => {
   const confirmed = window.confirm(
     `Delete "${topic.name}" and all its quizzes and cards? This cannot be undone.`
   );
 
-  if (!confirmed) {
+  if (!confirmed) return;
+
+  setTopicActionError("");
+
+  if (currentUser) {
+    try {
+      const response = await accountApiFetch(`${apiUrl}/api/topics/${topicId}`, {
+        method: "DELETE",
+        credentials: "include",
+      });
+
+      if (!response.ok) {
+        const data = await response.json();
+        throw new Error(data.error?.message || "Could not delete the topic.");
+      }
+
+      dispatch(
+        setAccountTopics(
+          Object.values(accountTopics).filter((item) => item.id !== topicId)
+        )
+      );
+      dispatch(
+        setAccountQuizzes(
+          Object.values(accountQuizzes).filter(
+            (quiz) => quiz.topicId !== topicId
+          )
+        )
+      );
+      navigate(ROUTES.topicsRoute());
+    } catch (error) {
+      setTopicActionError(requestErrorMessage(error, "Could not delete the topic."));
+    }
+
     return;
   }
 
   (topic.quizIds || []).forEach((quizId) => {
-    const quiz = quizzes[quizId];
-
-    if (!quiz) {
-      return;
-    }
+    const quiz = guestQuizzes[quizId];
+    if (!quiz) return;
 
     (quiz.cardIds || []).forEach((cardId) => {
       dispatch(deleteCard(cardId));
@@ -62,21 +213,67 @@ const handleDeleteTopic = () => {
   navigate(ROUTES.topicsRoute());
 };
 
-const handleSaveTopicName = () => {
+const handleSaveTopicName = async () => {
   const name = topicNameDraft.trim();
-
   if (!name) return;
 
-  dispatch(updateTopicName({ topicId, name }));
-  setTopicNameDraft(name);
-  setIsEditingTopicName(false);
+  setTopicActionError("");
+
+  if (!currentUser) {
+    dispatch(updateTopicName({ topicId, name }));
+    setTopicNameDraft(name);
+    setIsEditingTopicName(false);
+    showSaveNotice("Topic name saved on this device.");
+    return;
+  }
+
+  try {
+    const response = await accountApiFetch(`${apiUrl}/api/topics/${topicId}`, {
+      method: "PATCH",
+      credentials: "include",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name }),
+    });
+    const data = await response.json();
+
+    if (!response.ok) {
+      throw new Error(data.error?.message || "Could not rename the topic.");
+    }
+
+    dispatch(
+      setAccountTopics(
+        Object.values(accountTopics).map((item) =>
+          item.id === topicId ? { ...item, ...data.topic } : item
+        )
+      )
+    );
+    setTopicNameDraft(name);
+    setIsEditingTopicName(false);
+    showSaveNotice("Topic name saved to your account.");
+  } catch (error) {
+    setTopicActionError(requestErrorMessage(error, "Could not rename the topic."));
+  }
 };
 
-  if(!topic) {
+if (authLoading) {
+  return <p>Loading topic...</p>;
+}
+
+if (!topic) {
     return <Navigate to={ROUTES.topicsRoute()} replace/>
   }
+
+  const topicImageSrc = topic.image_key
+  ? `${apiUrl}/api/topics/${topic.id}/image?v=${encodeURIComponent(topic.image_key)}`
+  : topic.icon || ALL_ICONS[0].url;
   
-  const quizzesForTopic = topic.quizIds.map((quizId) => quizzes[quizId]);
+  const quizzesForTopic = currentUser
+  ? Object.values(accountQuizzes).filter(
+      (quiz) => quiz.topicId === topicId
+    )
+  : (topic.quizIds || [])
+      .map((quizId) => guestQuizzes[quizId])
+      .filter(Boolean);
 
   return (
     <section>
@@ -87,7 +284,12 @@ const handleSaveTopicName = () => {
     onClick={() => setShowImageOptions((isOpen) => !isOpen)}
     aria-label="Change topic image"
   >
-    <img src={topic.icon} alt="" className="topic-icon" />
+<img
+  crossOrigin={topic.image_key ? "use-credentials" : undefined}
+  src={topicImageSrc}
+  alt=""
+  className="topic-icon"
+/>
   </button>
 
   <button
@@ -124,6 +326,7 @@ const handleSaveTopicName = () => {
               aria-label={`Use ${icon.name} icon`}
               onClick={() => {
                 setPendingTopicIcon(icon.url);
+                setSelectedImageFile(null);
               }}
         >
           <img src={icon.url} alt="" />
@@ -143,16 +346,13 @@ const handleSaveTopicName = () => {
   <div className="topic-image-confirmation">
     <p>Preview your new image</p>
     <img src={pendingTopicIcon} alt="Preview of the selected topic" />
-
+    {imageSaveError && <p role="alert">{imageSaveError}</p>}
     <button
       type="button"
-      onClick={() => {
-        dispatch(updateTopicIcon({ topicId, icon: pendingTopicIcon }));
-        setPendingTopicIcon(null);
-        setShowImageOptions(false);
-      }}
+      onClick={handleSaveTopicImage}
+      disabled={isSavingImage}
     >
-      Save image
+      {isSavingImage ? "Saving..." : "Save image"}
     </button>
 
     <button
@@ -223,6 +423,7 @@ const handleSaveTopicName = () => {
     </>
   )}
 </div>
+{topicActionError && <p role="alert">{topicActionError}</p>}
       <ul className="topic-quizzes-grid">
   {quizzesForTopic.map((quiz) => (
     <li className="topic-quiz-card" key={quiz.id}>
@@ -231,22 +432,34 @@ const handleSaveTopicName = () => {
         className="topic-quiz-link"
       >
         <div className="topic-quiz-cover">
-          <img
-            src={quiz.icon || ALL_ICONS[0].url}
-            alt=""
-            className={
-              (quiz.icon || ALL_ICONS[0].url).startsWith("data:image/")
-                ? "topic-quiz-image-custom"
-                : "topic-quiz-image-default"
-            }
-          />
+        <img
+          crossOrigin={quiz.image_key ? "use-credentials" : undefined}
+          src={
+            quiz.image_key
+              ? `${apiUrl}/api/quizzes/${quiz.id}/image?v=${encodeURIComponent(quiz.image_key)}`
+              : quiz.icon || ALL_ICONS[0].url
+          }
+          alt=""
+          className={
+            quiz.image_key ||
+            (quiz.icon || ALL_ICONS[0].url).startsWith("data:image/")
+              ? "topic-quiz-image-custom"
+              : "topic-quiz-image-default"
+          }
+        />
         </div>
 
         <div className="topic-quiz-info">
           <h2>{quiz.name}</h2>
           <p>
-            {quiz.cardIds.length}{" "}
-            {quiz.cardIds.length === 1 ? "card" : "cards"}
+          {currentUser
+          ? Number(quiz.card_count || 0)
+          : (quiz.cardIds || []).length}{" "}
+        {(currentUser
+          ? Number(quiz.card_count || 0)
+          : (quiz.cardIds || []).length) === 1
+          ? "card"
+          : "cards"}
           </p>
           <span className="topic-quiz-arrow" aria-hidden="true">
             ›

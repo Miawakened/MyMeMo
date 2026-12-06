@@ -32,10 +32,14 @@ const cardsSlice = createSlice({
     deleteCard: (state, action) => {
       delete state.cards[action.payload];
     },
+
+    clearGuestCards: (state) => {
+      state.cards = {};
+    },
   },
 });
 
 export const selectCardById = (state, cardId) => state.cards.cards[cardId];
 export const selectCards = (state) => state.cards.cards;
-export const { addCard, updateCard, deleteCard } = cardsSlice.actions;
+export const { addCard, updateCard, deleteCard, clearGuestCards } = cardsSlice.actions;
 export default cardsSlice.reducer;

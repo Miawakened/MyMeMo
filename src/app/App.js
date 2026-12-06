@@ -11,7 +11,14 @@ import Topic from "../features/topics/Topic";
 import Quiz from "../features/quizzes/Quiz";
 import Quizzes from "../features/quizzes/Quizzes";
 import AppLayout from "./AppLayout";
+import VerifyEmail from "../components/VerifyEmail";
+import ConfirmEmailChange from "../components/ConfirmEmailChange";
 import AddCardsToQuizForm from "../components/AddCardsToQuizForm";
+import Signup from "../components/Signup";
+import SignIn from "../components/SignIn";
+import ResetPassword from "../components/ResetPassword";
+import RequestPasswordReset from "../components/RequestPasswordReset";
+import MySpace from "../components/MySpace";
 
 export default function App() {
   return (
@@ -25,6 +32,14 @@ export default function App() {
     <Route path="quizzes/new" element={<NewQuizForm/>}/>
     <Route path="quizzes/:quizId" element={<Quiz/>}/>
     <Route path="quizzes/:quizId/add-cards" element={<AddCardsToQuizForm />}/>
+    <Route path="sign-up" element={<Signup />} />
+    <Route path="verify-email" element={<VerifyEmail />} />
+    <Route path="sign-in" element={<SignIn />} />
+    <Route path="forgot-password" element={<RequestPasswordReset />} />
+    <Route path="reset-password" element={<ResetPassword />} />
+    <Route path="my-space" element={<MySpace />} />
+    <Route path="change-email" element={<ConfirmEmailChange />} />
+    
   </Route>
       </Routes>
     </BrowserRouter>

@@ -4,6 +4,8 @@ import { createSlice } from "@reduxjs/toolkit";
 const initialState = {
 
   quizzes: {},
+  accountQuizzes: {},
+
 }
 
 const quizzesSlice = createSlice({
@@ -20,6 +22,19 @@ const quizzesSlice = createSlice({
         cardIds,
         icon,
       };
+    },
+
+    setAccountQuizzes: (state, action) => {
+      state.accountQuizzes = Object.fromEntries(
+        action.payload.map((quiz) => [
+          quiz.id,
+          {
+            ...quiz,
+            topicId: quiz.topic_id,
+            cardIds: [],
+          },
+        ])
+      );
     },
 
     deleteQuiz: (state, action) => {
@@ -70,10 +85,29 @@ const quizzesSlice = createSlice({
         quiz.cardIds = cardIds;
       }
     },
+    clearGuestQuizzes: (state) => {
+      state.quizzes = {};
+    },
+    clearAccountQuizzes: (state) => {
+      state.accountQuizzes = {};
+    },
   },
 });
 
 export const selectQuizzes = (state) => state.quizzes.quizzes;
-export const { addQuiz, addCardIdsToQuiz, setQuizCardIds, deleteQuiz, updateQuizName, updateQuizIcon, updateQuizTopic } = quizzesSlice.actions;
+export const {
+  addQuiz,
+  addCardIdsToQuiz,
+  setQuizCardIds,
+  setAccountQuizzes,
+  deleteQuiz,
+  updateQuizName,
+  updateQuizIcon,
+  updateQuizTopic,
+  clearGuestQuizzes,
+  clearAccountQuizzes
+} = quizzesSlice.actions;
 export default quizzesSlice.reducer;
+export const selectAccountQuizzes = (state) =>
+  state.quizzes.accountQuizzes || {};
 
