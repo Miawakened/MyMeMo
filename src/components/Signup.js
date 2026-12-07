@@ -58,6 +58,11 @@ export default function Signup() {
       other devices.
     </p>
 
+      <p className="auth-legal-note">
+        By creating an account, you agree to the{" "}
+        <Link to="/terms-of-use">Terms of Use</Link>.
+      </p>
+
       <form className="auth-form" onSubmit={handleSubmit}>
         <label htmlFor="signup-email">Email address</label>
         <input

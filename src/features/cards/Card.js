@@ -23,7 +23,11 @@ export default function Card({ id, cardData }) {
           setFlipped(!flipped);
           setHasFlipped(true);
         }}
-        aria-label={flipped ? "Show question" : "Show answer"}
+        aria-label={
+          flipped
+            ? `Answer: ${card.back}. Show question.`
+            : `Question: ${card.front}. Show answer.`
+        }
       >
         <span className="card-inner">
         <span className="card-face card-front">

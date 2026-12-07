@@ -221,6 +221,8 @@ export default function MySpace() {
           <a href="mailto:myMeMoMail@yahoo.com?subject=MyMeMo%20support">
             Contact support
           </a>
+          <br />
+          If the link doesn’t open, email us at myMeMoMail@yahoo.com.
         </p>
       </div>
     </section>

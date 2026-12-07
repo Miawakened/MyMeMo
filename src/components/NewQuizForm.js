@@ -435,7 +435,6 @@ export default function NewQuizForm() {
           id="quiz-name"
           value={name}
           onChange={(e) => setName(e.currentTarget.value)}
-          placeholder="Quiz Title"
         />
         <StyledSelect
           id="quiz-topic"
@@ -499,7 +498,6 @@ export default function NewQuizForm() {
                 id="new-topic-name"
                   value={newTopicName}
                   onChange={(e) => setNewTopicName(e.currentTarget.value)}
-                  placeholder="New topic name"
                 />
 
                 <StyledSelect

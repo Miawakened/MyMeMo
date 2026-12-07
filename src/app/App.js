@@ -19,6 +19,7 @@ import SignIn from "../components/SignIn";
 import ResetPassword from "../components/ResetPassword";
 import RequestPasswordReset from "../components/RequestPasswordReset";
 import MySpace from "../components/MySpace";
+import TermsOfUse from "../components/TermsOfUse";
 
 export default function App() {
   return (
@@ -38,6 +39,7 @@ export default function App() {
     <Route path="forgot-password" element={<RequestPasswordReset />} />
     <Route path="reset-password" element={<ResetPassword />} />
     <Route path="my-space" element={<MySpace />} />
+    <Route path="terms-of-use" element={<TermsOfUse />} />
     <Route path="change-email" element={<ConfirmEmailChange />} />
     
   </Route>

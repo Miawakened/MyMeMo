@@ -17,8 +17,8 @@ export default defineConfig({
   plugins: [transformJsxInJs(), react()],
   optimizeDeps: {
     entries: ["index.html"],
-    esbuildOptions: {
-      loader: {
+    rolldownOptions: {
+      moduleTypes: {
         ".js": "jsx",
       },
     },

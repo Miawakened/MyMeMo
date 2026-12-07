@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { Outlet, NavLink, useNavigate } from "react-router-dom";
+import { Outlet, NavLink, Link, useNavigate } from "react-router-dom";
 import ROUTES from "./routes";
 import GuestDataImport from "./GuestDataImport";
 import { useDispatch } from "react-redux";
@@ -262,6 +262,9 @@ useEffect(() => {
           }}
         />
       </main>
+      <footer className="site-footer">
+        <Link to="/terms-of-use">Terms of Use</Link>
+      </footer>
     </div>
   );
 }
