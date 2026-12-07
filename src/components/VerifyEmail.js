@@ -84,12 +84,18 @@ export default function VerifyEmail() {
       <h1>Verify your email</h1>
 
       {status !== "success" && (
-        <p>
-          {token
-            ? "Click below to verify your email address."
-            : location.state?.message ||
-              "If you just created an account, check your inbox for a verification link. If it isn't there, request a replacement below."}
-        </p>
+        <>
+          <p>
+            {token
+              ? "Click below to verify your email address."
+              : location.state?.message ||
+                "If you just created an account, check your inbox for a verification link."}
+          </p>
+          <p>
+            If it isn't in your inbox, check Spam/Junk. If it still hasn't arrived
+            after a few minutes, use the replacement-link form below.
+          </p>
+        </>
       )}
 
       {message && (

@@ -100,8 +100,8 @@ export default function Topics() {
 
       <div className="topics-heading-row">
         <div>
-          <h1>My Topics</h1>
-          <p className="topics-subtitle">Organize your quizzes by topics.</p>
+          <h1>Topics</h1>
+          <p className="topics-subtitle">Organizes your quizzes by topics.</p>
         </div>
 
         <div className="topic-search">

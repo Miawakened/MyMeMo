@@ -104,7 +104,9 @@ export default function TermsOfUse() {
         Contact support
       </a>
       <br />
-      If the link doesn’t open, email us at myMeMoMail@yahoo.com.
+      <a className="support-email" href="mailto:myMeMoMail@yahoo.com">
+        myMeMoMail@yahoo.com
+      </a>
     </p>
     </article>
   );

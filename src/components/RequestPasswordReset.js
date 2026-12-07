@@ -42,8 +42,10 @@ export default function RequestPasswordReset() {
   return (
     <section className="auth-page">
       <h1>Reset your password</h1>
-      <p>Enter the email address for your account.</p>
-
+      <p>
+        Enter the email address for your account. After requesting a reset link,
+        check your inbox and Spam/Junk folder; it may take a few minutes to arrive.
+      </p>
       <form className="auth-form" onSubmit={handleSubmit}>
         <label htmlFor="reset-request-email">Email address</label>
         <input

@@ -624,21 +624,24 @@ input::placeholder, select:invalid { color: #9189a8; opacity: 1; }
     display: inline-flex;
     align-items: center;
   }
-  .main-nav a.new-quiz-link {
-    order: 3;
-    padding: 9px 11px;
-  }
-  
+  .main-nav a[href="/sign-in"],
   .main-nav a[href="/my-space"] {
-    order: 4;
-  }
-  
-  .main-nav a.new-quiz-link {
-    order: 3;
-    padding: 10px 13px;
-    font-size: 12px;
+    order: 1;
   }
 
+  .main-nav a[href="/topics"] {
+    order: 2;
+  }
+
+  .main-nav a[href="/quizzes"] {
+    order: 3;
+  }
+
+  .main-nav a.new-quiz-link {
+    order: 4;
+    padding: 12px 15px;
+    font-size: 14px;
+  }
   .page-content { padding-top: 36px; }
   .topics-list { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
   .topic-container { min-height: 110px; padding: 14px; gap: 10px; }
@@ -651,6 +654,18 @@ input::placeholder, select:invalid { color: #9189a8; opacity: 1; }
   .card-face {
     min-height: 270px;
   }
+
+  br.mobile-support-break {
+    display: initial;
+  }
+
+  .account-support-link {
+    white-space: nowrap;
+  }
+}
+
+br.mobile-support-break {
+  display: none;
 }
 
 @media (max-width: 400px) {
@@ -1923,9 +1938,21 @@ label[for="new-topic-cover"] {
   color: #d685ed;
 }
 
+.dark-mode .auth-page .account-email,
+.dark-mode .auth-page .support-email,
+.dark-mode .legal-page .support-email {
+  color: var(--accent);
+}
+
 .dark-mode .auth-page a:hover,
 .dark-mode .auth-page a:focus-visible {
   color: #f0b4f2;
+}
+
+.auth-page .account-email,
+.auth-page .support-email,
+.legal-page .support-email {
+  color: var(--accent);
 }
 
 @media (max-width: 620px) {

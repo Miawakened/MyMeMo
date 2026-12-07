@@ -107,7 +107,7 @@ export default function MySpace() {
 
       <div className="auth-form">
         <p>
-          <strong>Email address</strong>
+        <span className="account-email">{currentUser.email}</span>
           <br />
           {currentUser.email}
           <br />
@@ -218,11 +218,16 @@ export default function MySpace() {
         <h2>Support</h2>
         <p>
           Need help with your account?{" "}
-          <a href="mailto:myMeMoMail@yahoo.com?subject=MyMeMo%20support">
+          <br className="mobile-support-break" />
+          <a
+            className="account-support-link"
+            href="mailto:myMeMoMail@yahoo.com?subject=MyMeMo%20support"
+          >
             Contact support
           </a>
           <br />
-          If the link doesn’t open, email us at myMeMoMail@yahoo.com.
+          If the link doesn’t open, email us at{" "}
+          <a className="support-email" href="mailto:myMeMoMail@yahoo.com">myMeMoMail@yahoo.com</a>.
         </p>
       </div>
     </section>

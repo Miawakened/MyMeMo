@@ -75,11 +75,11 @@ const filteredQuizzes = Object.values(quizzes).filter((quiz) =>
   quiz.name.toLowerCase().includes(searchTerm.trim().toLowerCase())
 );
   return (
-    <section className="center" >
+    <section className="center topics-page">
             {accountLoadError && <p role="alert">{accountLoadError}</p>}
       <div className="topics-heading-row">
     <div>
-        <h1>My Quizzes</h1>
+        <h1>Quizzes</h1>
         <p className="topics-subtitle">All your quizzes in one place.</p>
       </div>
 
