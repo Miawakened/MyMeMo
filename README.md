@@ -1,10 +1,26 @@
 # MyMeMo
 
-MyMeMo is a flashcard app for organizing topics, quizzes, and cards, then studying them in a focused card view. It supports guest use, user accounts, and day and night themes.
+MyMeMo is a flashcard app for organizing topics, quizzes, and cards, then studying them one card at a time. You can use it as a guest or create an account to access your data across devices.
+
+**Live app:** [https://mymemo.party](https://mymemo.party)
+
+## Features
+
+- Create and organize topics, quizzes, and flashcards.
+- Study cards one at a time and move between cards.
+- Choose a gallery icon or upload a custom cover image.
+- Use the app as a guest, with guest data saved in that browser.
+- Import guest data into an account.
+- Create an account, verify an email address, sign in, reset a password, and change an account email.
+- Manage account settings, including account deletion.
+- Switch between day and night themes.
+- Read the [Terms of Use](https://mymemo.party/terms-of-use).
+
+Guest data is saved in the browser on that device. It does not automatically sync to another device or get backed up to an account. Clearing the browser’s site data may remove it. If you create an account, you can import your guest data into it.
 
 ## UI design previews
 
-These boards show the app’s screen layouts and user flows. They are design mockups, not screenshots of a deployed app.
+These boards show the app’s screen layouts and user flows. They are design mockups, not screenshots of the deployed app.
 
 ### Day theme
 
@@ -14,32 +30,35 @@ These boards show the app’s screen layouts and user flows. They are design moc
 
 ![MyMeMo night-theme UI mockup](./wireframeNight.png)
 
-## Features
+## Hosting and services
 
-- Create and organize topics, quizzes, and flashcards.
-- Study quiz cards one at a time and move between cards.
-- Choose a gallery icon or upload a custom cover image.
-- Use the app as a guest, with guest data saved in the browser.
-- Create an account and import guest data into it.
-- Verify an email address, sign in, reset a password, and change an account email.
-- Manage account settings, including account deletion.
-- Switch between day and night themes.
+- **Frontend:** Cloudflare Pages
+- **API:** Render
+- **Database:** Render-managed PostgreSQL
+- **Image storage:** Cloudflare R2
+- **Email:** Resend
+
+The frontend is available at `https://mymemo.party`. The API is available at `https://api.mymemo.party`; its health endpoint is `https://api.mymemo.party/api/health`.
+
+Account data is stored in PostgreSQL. Guest data is stored in the guest’s browser. Uploaded images are stored in R2, while image keys are stored in PostgreSQL. The API uses Resend for account-related email.
 
 ## Tech stack
 
-- **Frontend:** React, Vite, React Router, Redux Toolkit, and Redux Persist.
-- **Backend:** Node.js and Express.
-- **Database:** PostgreSQL, managed with `node-pg-migrate`.
-- **Email:** Resend for verification, password reset, and account email messages.
-- **Image uploads:** Stored on the API server’s local filesystem during development.
+- **Frontend:** React, Vite, React Router, Redux Toolkit, and Redux Persist
+- **Backend:** Node.js and Express
+- **Database:** PostgreSQL, managed with `node-pg-migrate`
+- **Image storage:** Cloudflare R2, accessed through its S3-compatible API
+- **Email:** Resend
 
 ## Run locally
 
+These steps are optional. They are for developers who want to run a separate copy of MyMeMo on their own computer. They do not change or connect to the live app.
+
 ### Requirements
 
-- Node.js **20.19+** or **22.12+**.
-- PostgreSQL.
-- A Resend account and verified sender address if you want to test email-based account flows.
+- Node.js **20.19+** or **22.12+**
+- PostgreSQL
+- A Resend account with a verified sending domain if you want to test email-based account flows
 
 ### 1. Install frontend dependencies
 
@@ -49,7 +68,11 @@ From the project root:
 npm install
 ```
 
-### 2. Configure and start the API
+### 2. Create a local PostgreSQL database
+
+Start PostgreSQL and create an empty database for development. For example, you could name it `mymemo_dev`. Keep your local database username, password, and database name handy for the next step.
+
+### 3. Configure and start the API
 
 Open a second terminal:
 
@@ -59,16 +82,17 @@ npm install
 Copy-Item .env.example .env
 ```
 
-Edit `server/.env` and set the database connection and session secret. For local development, set the frontend origin to Vite’s default address:
+Edit `server/.env`. Set `DATABASE_URL` to your local PostgreSQL connection string, and replace `SESSION_SECRET` with a long, random value. For local development, use:
 
 ```env
 PORT=5000
 DATABASE_URL=postgresql://DB_USER:DB_PASSWORD@localhost:5432/DB_NAME
 SESSION_SECRET=replace-with-a-long-random-secret
 WEB_ORIGIN=http://localhost:5173
+IMAGE_STORAGE=local
 ```
 
-To enable verification, password reset, and email-change messages, configure Resend in the same file:
+To test verification, password reset, and account email messages, configure Resend in `server/.env`:
 
 ```env
 EMAIL_PROVIDER=resend
@@ -77,7 +101,16 @@ EMAIL_API_KEY=your-resend-api-key
 SUPPORT_EMAIL=your-support-address@example.com
 ```
 
-Keep `.env` private. Do not commit real credentials or API keys.
+To use a Cloudflare R2 bucket locally instead of local disk, set `IMAGE_STORAGE=r2` and provide these values in `server/.env`:
+
+```env
+R2_ACCOUNT_ID=your-cloudflare-account-id
+R2_BUCKET_NAME=your-bucket-name
+R2_ACCESS_KEY_ID=your-r2-access-key-id
+R2_SECRET_ACCESS_KEY=your-r2-secret-access-key
+```
+
+Keep `.env` private. Do not commit real credentials, passwords, or API keys.
 
 Run the database migrations and start the API from the `server` directory:
 
@@ -86,13 +119,13 @@ npm run migrate -- up --envPath .env
 npm start
 ```
 
-The API listens on `http://localhost:5000`. You can check that it is running at:
+The API listens at `http://localhost:5000`. Check that it is running at:
 
 ```text
 http://localhost:5000/api/health
 ```
 
-### 3. Start the frontend
+### 4. Start the frontend
 
 In another terminal, from the project root:
 
@@ -106,9 +139,13 @@ Open the local address printed by Vite, usually:
 http://localhost:5173
 ```
 
-The frontend uses `http://localhost:5000` for the API by default. To use a different API address, set `VITE_API_URL` in a root-level `.env` file.
+The frontend uses `http://localhost:5000` for the API by default. To use a different API address, set `VITE_API_URL` in a root-level `.env` file:
 
-## Useful commands
+```env
+VITE_API_URL=http://localhost:5000
+```
+
+### Useful commands
 
 Run these from the project root:
 
@@ -125,8 +162,14 @@ npm start
 npm run migrate -- up --envPath .env
 ```
 
+## Production configuration
+
+Production settings and secrets are stored in the hosting providers’ dashboards, not in the frontend code or Git repository.
+
+The API uses environment variables for its database connection, session secret, email provider and credentials, allowed frontend origin, and R2 credentials. The frontend build uses `VITE_API_URL` to locate the API.
+
+Never put database credentials, session secrets, Resend API keys, or R2 credentials in frontend variables or committed files.
+
 ## Project status
 
-MyMeMo is under active development and has not been deployed yet. Account data is stored in PostgreSQL. Guest data is stored in the user’s browser. Uploaded images are currently stored on the API server’s local filesystem; object storage and production hosting are still planned.
-
-The UI boards above are mockups. Add screenshots of the running app and its live URL here after deployment.
+MyMeMo is deployed at [mymemo.party](https://mymemo.party). The frontend is hosted on Cloudflare Pages, the API and PostgreSQL database are hosted on Render, uploaded images use Cloudflare R2, and account-related email is sent through Resend.
