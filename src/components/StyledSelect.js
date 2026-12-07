@@ -74,7 +74,12 @@ export default function StyledSelect({
       className="styled-select"
       ref={rootRef}
       onBlur={(event) => {
-        if (!event.currentTarget.contains(event.relatedTarget)) {
+        const nextTarget = event.relatedTarget;
+      
+        if (
+          nextTarget &&
+          !event.currentTarget.contains(nextTarget)
+        ) {
           setIsOpen(false);
         }
       }}

@@ -221,14 +221,14 @@ useEffect(() => {
             <svg className="theme-toggle-sun" viewBox="0 0 24 24" aria-hidden="true">
               <circle cx="12" cy="12" r="4.1" fill="currentColor" />
               <g fill="currentColor">
-                <rect x="11" y="2" width="2" height="3.3" rx="1" />
-                <rect x="11" y="18.7" width="2" height="3.3" rx="1" />
-                <rect x="2" y="11" width="3.3" height="2" rx="1" />
-                <rect x="18.7" y="11" width="3.3" height="2" rx="1" />
-                <rect x="11" y="2" width="2" height="3.3" rx="1" transform="rotate(45 12 12)" />
-                <rect x="11" y="2" width="2" height="3.3" rx="1" transform="rotate(135 12 12)" />
-                <rect x="11" y="2" width="2" height="3.3" rx="1" transform="rotate(225 12 12)" />
-                <rect x="11" y="2" width="2" height="3.3" rx="1" transform="rotate(315 12 12)" />
+                <rect x="11" y="1.5" width="2" height="3.8" rx="1" />
+                <rect x="11" y="18.7" width="2" height="3.8" rx="1" />
+                <rect x="1.5" y="11" width="3.8" height="2" rx="1" />
+                <rect x="18.7" y="11" width="3.8" height="2" rx="1" />
+                <rect x="11" y="1.5" width="2" height="3.8" rx="1" transform="rotate(45 12 12)" />
+                <rect x="11" y="1.5" width="2" height="3.8" rx="1" transform="rotate(135 12 12)" />
+                <rect x="11" y="1.5" width="2" height="3.8" rx="1" transform="rotate(225 12 12)" />
+                <rect x="11" y="1.5" width="2" height="3.8" rx="1" transform="rotate(315 12 12)" />
               </g>
             </svg>
           ) : (

@@ -17,6 +17,7 @@ import {
 import { addCard } from "../features/cards/cardsSlice";
 import { ALL_ICONS } from "../data/icons";
 import { requestErrorMessage } from "../utils/requestErrorMessage";
+import { processImageFile } from "../utils/imageUpload";
 import { accountApiFetch } from "../utils/accountApiFetch";
 import StyledSelect from "./StyledSelect";
 
@@ -195,80 +196,47 @@ export default function NewQuizForm() {
     navigate(ROUTES.quizzesRoute());
   };
 
-  const handleNewTopicImageChange = (event) => {
-    const file = event.currentTarget.files?.[0] || null;
+  const handleNewTopicImageChange = async (event) => {
+    const input = event.currentTarget;
+    const file = input.files?.[0] || null;
+  
+    if (!file) return;
+  
     setNewTopicImage("");
     setNewTopicImageFile(null);
     setNewTopicImageError("");
     setNewTopicError("");
-
-    if (!file) {
-      return;
-    }
-
-    const supportedTypes = new Set([
-      "image/jpeg",
-      "image/png",
-      "image/webp",
-      "application/octet-stream",
-    ]);
-
-    if (file.type && !supportedTypes.has(file.type)) {
-      event.currentTarget.value = "";
-      setNewTopicImageError("Use a JPEG, PNG, or WebP image for the topic cover.");
-      return;
-    }
-
-    if (file.size > 2 * 1024 * 1024) {
-      event.currentTarget.value = "";
-      setNewTopicImageError("The topic image must be 2 MB or smaller.");
-      return;
-    }
-
-    setNewTopicImageFile(file);
-
-    const reader = new FileReader();
-
-    reader.onload = () => {
-      if (typeof reader.result !== "string") {
-        setNewTopicImageFile(null);
-        setNewTopicImageError("Could not read that image. Please choose it again.");
-        return;
-      }
-
-      setNewTopicImage(reader.result);
+  
+    try {
+      const processedImage = await processImageFile(file);
+      setNewTopicImageFile(processedImage.file);
+      setNewTopicImage(processedImage.preview);
       setNewTopicIcon("");
-    };
-
-    reader.onerror = () => {
-      setNewTopicImageFile(null);
-      setNewTopicImageError("Could not read that image. Please choose it again.");
-    };
-
-    reader.readAsDataURL(file);
+    } catch (error) {
+      input.value = "";
+      setNewTopicImageError(error.message);
+    }
   };
 
-  const handleQuizImageChange = (event) => {
-    const file = event.currentTarget.files?.[0];
-    setQuizImageFile(file || null);
-
-    if (!file) {
-      return;
-    }
-
-    const reader = new FileReader();
-
-    reader.onload = () => {
-      if (typeof reader.result !== "string") {
-        return;
-      }
-
-      setQuizImage(reader.result);
+  const handleQuizImageChange = async (event) => {
+    const input = event.currentTarget;
+    const file = input.files?.[0] || null;
+  
+    if (!file) return;
+  
+    setQuizImage("");
+    setQuizImageFile(null);
+    setQuizImageError("");
+  
+    try {
+      const processedImage = await processImageFile(file);
+      setQuizImageFile(processedImage.file);
+      setQuizImage(processedImage.preview);
       setQuizIcon("");
-      setQuizImageError("");
-    };
-
-    reader.readAsDataURL(file);
+    } catch (error) {
+      input.value = "";
+      setQuizImageError(error.message);
+    }
   };
 
   const handleCreateTopic = async (e) => {
@@ -449,7 +417,7 @@ export default function NewQuizForm() {
           value={topicId}
           options={topicOptions}
           onChange={setTopicId}
-          placeholder="Topic"
+          placeholder="Select a topic"
           disabled={Boolean(presetTopicId)}
         />
 

@@ -91,8 +91,8 @@ const handleTopicImageUpload = async (event) => {
 
   try {
     const processedImage = await processImageFile(file);
-    setPendingTopicIcon(processedImage);
-    setSelectedImageFile(file);
+    setPendingTopicIcon(processedImage.preview);
+    setSelectedImageFile(processedImage.file);
   } catch (error) {
     window.alert(error.message);
     input.value = "";

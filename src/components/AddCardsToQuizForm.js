@@ -80,16 +80,16 @@ const handleNewTopicCoverChange = async (event) => {
   const input = event.currentTarget;
   const file = input.files?.[0] || null;
 
-  setNewTopicImageFile(file);
+  setNewTopicImageFile(null);
   setNewTopicImagePreview("");
 
   if (!file) return;
 
   try {
-    const preview = await processImageFile(file);
-    setNewTopicImagePreview(preview);
+    const processedImage = await processImageFile(file);
+    setNewTopicImageFile(processedImage.file);
+    setNewTopicImagePreview(processedImage.preview);
   } catch (error) {
-    setNewTopicImageFile(null);
     input.value = "";
     setCardsSaveError(error.message);
   }
@@ -526,8 +526,8 @@ if (isCreatingTopic) {
   
     try {
       const processedImage = await processImageFile(file);
-      setPendingQuizIcon(processedImage);
-      setSelectedImageFile(file);
+      setPendingQuizIcon(processedImage.preview);
+      setSelectedImageFile(processedImage.file);
     } catch (error) {
       window.alert(error.message);
       input.value = "";

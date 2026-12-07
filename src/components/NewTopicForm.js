@@ -28,14 +28,17 @@ export default function NewTopicForm() {
 
   const handleImageChange = async (event) => {
     const input = event.currentTarget;
-    const file = input.files?.[0];
-    setImageFile(file || null);
+    const file = input.files?.[0] || null;
+  
+    setImageFile(null);
+    setCustomImage("");
   
     if (!file) return;
   
     try {
       const processedImage = await processImageFile(file);
-      setCustomImage(processedImage);
+      setImageFile(processedImage.file);
+      setCustomImage(processedImage.preview);
       setIcon("");
     } catch (error) {
       window.alert(error.message);
@@ -165,7 +168,7 @@ export default function NewTopicForm() {
             type="text"
             value={name}
             onChange={(e) => setName(e.currentTarget.value)}
-            placeholder="Topic Name"
+
           />
           <StyledSelect
           id="topic-icon"
