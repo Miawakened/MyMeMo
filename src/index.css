@@ -639,7 +639,7 @@ input::placeholder, select:invalid { color: #9189a8; opacity: 1; }
 
   .main-nav a.new-quiz-link {
     order: 4;
-    padding: 11px 14px;
+    padding: 10px 13px;
     font-size: 14px;
   }
   .page-content { padding-top: 36px; }
@@ -1900,6 +1900,11 @@ label[for="new-topic-cover"] {
 
 .verify-email-page form {
   margin-top: 18px;
+}
+
+.account-email-status {
+  display: block;
+  margin-top: 6px;
 }
 
 @media (max-width: 620px) {

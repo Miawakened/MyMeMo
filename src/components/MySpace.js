@@ -108,8 +108,9 @@ export default function MySpace() {
       <div className="auth-form">
         <p>
         <span className="account-email">{currentUser.email}</span>
-          <br />
+        <span className="account-email-status">
           {currentUser.emailVerified ? "Verified" : "Not verified"}
+        </span>
         </p>
       </div>
 
