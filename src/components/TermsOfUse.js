@@ -29,6 +29,23 @@ export default function TermsOfUse() {
         account without permission.
       </p>
 
+      <p>
+        Password-reset links are sent to the email address on your account. If you
+        cannot access that inbox and cannot sign in, you may be unable to reset your
+        password or recover your account. We do not currently offer another way to
+        verify account ownership or manually restore access. If you do not remember
+        the email address on your account, we may be unable to identify or recover
+        the account for you.
+      </p>
+
+      <p>
+        If you can still sign in and know your current password, you can request an
+        email change in your account settings. The new address becomes your account
+        email after you confirm the link sent to it. Your current email remains on
+        the account until you confirm the change. Support cannot bypass these
+        verification steps or restore access when you cannot complete them.
+      </p>
+
       <h2>3. Your content</h2>
       <p>
         You keep the rights to the topics, quiz names, questions, answers, and

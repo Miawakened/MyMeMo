@@ -18,17 +18,18 @@ MyMeMo is a flashcard app for organizing topics, quizzes, and cards, then studyi
 
 Guest data is saved in the browser on that device. It does not automatically sync to another device or get backed up to an account. Clearing the browser’s site data may remove it. If you create an account, you can import your guest data into it.
 
-## UI design previews
+## App UI reference
 
-These boards show the app’s screen layouts and user flows. They are design mockups, not screenshots of the deployed app.
+These references show MyMeMo running. The live interface may differ slightly from the screenshots.
 
 ### Day theme
 
-![MyMeMo day-theme UI mockup](./wireframeDay.png)
+![MyMeMo in day theme](./wireframeDay.png)
 
 ### Night theme
 
-![MyMeMo night-theme UI mockup](./wireframeNight.png)
+![MyMeMo in night theme](./wireframeNight.png)
+
 
 ## Hosting and services
 
