@@ -610,7 +610,7 @@ input::placeholder, select:invalid { color: #9189a8; opacity: 1; }
   .site-header { min-height: 68px; gap: 12px; }
   .brand { font-size: 25px; }
   .main-nav { gap: 14px; }
-  .main-nav a {
+  .main-nav a:not(.new-quiz-link) {
     white-space: nowrap;
     font-size: 16px;
     min-height: 44px;
@@ -649,7 +649,7 @@ input::placeholder, select:invalid { color: #9189a8; opacity: 1; }
 @media (max-width: 400px) {
   .site-header, .page-content { width: calc(100% - 24px); }
   .main-nav { gap: 9px; }
-  .main-nav a { font-size: 11px; }
+  .main-nav a:not(.new-quiz-link) { font-size: 16px; }
 }
 .add-cards-page {
   max-width: 620px;
@@ -1896,6 +1896,12 @@ label[for="new-topic-cover"] {
     min-height: 34px;
   }
 
+  .theme-toggle-sun {
+    display: block;
+    width: 20px;
+    height: 20px;
+  }
+
   .main-nav {
     order: 3;
     flex: 1 0 100%;
@@ -1993,5 +1999,11 @@ label[for="new-topic-cover"] {
   .auth-page .logout-button {
     display: block;
     margin: 0 auto;
+  }
+}
+
+@media (max-width: 620px) {
+  .new-quiz-page .new-quiz-topic-form {
+    margin-bottom: 8px;
   }
 }

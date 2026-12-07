@@ -492,7 +492,7 @@ export default function NewQuizForm() {
             </button>
 
             {showTopicForm && (
-              <div>
+              <div className="new-quiz-topic-form">
                 <label htmlFor="new-topic-name">New topic name</label>
                 <input
                 id="new-topic-name"
