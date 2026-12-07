@@ -639,7 +639,7 @@ input::placeholder, select:invalid { color: #9189a8; opacity: 1; }
 
   .main-nav a.new-quiz-link {
     order: 4;
-    padding: 12px 15px;
+    padding: 11px 14px;
     font-size: 14px;
   }
   .page-content { padding-top: 36px; }
