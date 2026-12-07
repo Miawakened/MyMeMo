@@ -659,6 +659,11 @@ input::placeholder, select:invalid { color: #9189a8; opacity: 1; }
     display: initial;
   }
 
+  .auth-page .support-fallback {
+    display: block;
+    margin-top: 8px;
+  }
+
   .account-support-link {
     white-space: nowrap;
   }

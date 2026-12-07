@@ -109,8 +109,6 @@ export default function MySpace() {
         <p>
         <span className="account-email">{currentUser.email}</span>
           <br />
-          {currentUser.email}
-          <br />
           {currentUser.emailVerified ? "Verified" : "Not verified"}
         </p>
       </div>
@@ -226,8 +224,12 @@ export default function MySpace() {
             Contact support
           </a>
           <br />
-          If the link doesn’t open, email us at{" "}
-          <a className="support-email" href="mailto:myMeMoMail@yahoo.com">myMeMoMail@yahoo.com</a>.
+          <span className="support-fallback">
+            If the link doesn’t open, email us at{" "}
+            <a className="support-email" href="mailto:myMeMoMail@yahoo.com">
+              myMeMoMail@yahoo.com
+            </a>.
+          </span>
         </p>
       </div>
     </section>
