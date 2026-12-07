@@ -434,6 +434,13 @@ export default function NewQuizForm() {
         <input
           id="quiz-name"
           value={name}
+          enterKeyHint="next"
+            onKeyDown={(event) => {
+              if (event.key === "Enter") {
+                event.preventDefault();
+                document.getElementById("quiz-topic-trigger")?.focus();
+              }
+            }}
           onChange={(e) => setName(e.currentTarget.value)}
         />
         <StyledSelect
@@ -497,6 +504,13 @@ export default function NewQuizForm() {
                 <input
                 id="new-topic-name"
                   value={newTopicName}
+                  enterKeyHint="next"
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter") {
+                      event.preventDefault();
+                      document.getElementById("new-topic-icon-trigger")?.focus();
+                    }
+                  }}
                   onChange={(e) => setNewTopicName(e.currentTarget.value)}
                 />
 
@@ -549,10 +563,18 @@ export default function NewQuizForm() {
         <label>
           <span>Question</span>
           <input
+            id={`quiz-question-${index}`}
+            enterKeyHint="next"
             value={card.front}
             onChange={(e) =>
               updateCardState(index, "front", e.currentTarget.value)
             }
+            onKeyDown={(event) => {
+              if (event.key === "Enter") {
+                event.preventDefault();
+                document.getElementById(`quiz-answer-${index}`)?.focus();
+              }
+            }}
             placeholder="e.g. What is JSX?"
           />
         </label>
@@ -560,12 +582,25 @@ export default function NewQuizForm() {
         <label>
           <span>Answer</span>
           <input
-            value={card.back}
-            onChange={(e) =>
-              updateCardState(index, "back", e.currentTarget.value)
+          id={`quiz-answer-${index}`}
+          enterKeyHint={index < cards.length - 1 ? "next" : "done"}
+          value={card.back}
+          onChange={(e) =>
+            updateCardState(index, "back", e.currentTarget.value)
+          }
+          onKeyDown={(event) => {
+            if (event.key === "Enter") {
+              event.preventDefault();
+
+              if (index < cards.length - 1) {
+                document.getElementById(`quiz-question-${index + 1}`)?.focus();
+              } else {
+                event.currentTarget.blur();
+              }
             }
-            placeholder="e.g. A syntax extension..."
-          />
+          }}
+          placeholder="e.g. A syntax extension..."
+        />
         </label>
 
         <button
@@ -589,7 +624,7 @@ export default function NewQuizForm() {
       </div>
     ))}
         <div className="actions-container">
-          <button onClick={addCardInputs}>Add a Card</button>
+        <button type="button" onClick={addCardInputs}>Add a Card</button>
           <button type="submit">Create Quiz</button>
         </div>
       </form>
