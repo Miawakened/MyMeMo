@@ -1960,11 +1960,15 @@ label[for="new-topic-cover"] {
 }
 
 .auth-page .account-email,
-.auth-page .account-email-status,
 .auth-page .support-email,
 .legal-page .support-email {
   color: var(--accent);
-  text-decoration: none;
+  text-decoration: none !important;
+}
+
+.auth-page .account-email-status {
+  color: var(--muted);
+  text-decoration: none !important;
 }
 
 @media (max-width: 620px) {
