@@ -6,7 +6,19 @@ import { useDispatch } from "react-redux";
 import { requestErrorMessage } from "../utils/requestErrorMessage";
 import { clearAccountTopics } from "../features/topics/topicsSlice";
 import { clearAccountQuizzes } from "../features/quizzes/quizzesSlice";
-import { accountApiFetch } from "../utils/accountApiFetch";
+import {
+  accountApiFetch, advanceAccountSession, accountSessionVersion,
+} from "../utils/accountApiFetch";
+
+const authSignalKey = "mymemo:auth-changed";
+
+function notifyOtherTabs() {
+  try {
+    window.localStorage.setItem(authSignalKey, `${Date.now()}-${Math.random()}`);
+  } catch {
+    // Cross-tab notifications are unavailable if browser storage is blocked.
+  }
+}
 
 export default function AppLayout() {
   const [darkMode, setDarkMode] = useState(() => {
@@ -50,23 +62,26 @@ useEffect(() => {
     }
   
     async function refreshCurrentUser() {
+      const version = accountSessionVersion();
       try {
         const response = await fetch(`${apiUrl}/api/auth/me`, {
           credentials: "include",
         });
   
         if (!response.ok) {
-          if (active) {
+          if (active && version === accountSessionVersion() && response.status === 401) {
+            advanceAccountSession();
             clearAccountCaches();
             currentUserIdRef.current = null;
             setCurrentUser(null);
+            setAuthLoading(false);
           }
           return;
         }
   
         const data = await response.json();
   
-        if (active) {
+        if (active && version === accountSessionVersion()) {
           const nextUser = data.user;
   
           if (currentUserIdRef.current !== nextUser.id) {
@@ -78,22 +93,40 @@ useEffect(() => {
           setSessionExpired(false);
         }
       } catch {
-        if (active) {
-          clearAccountCaches();
-          currentUserIdRef.current = null;
-          setCurrentUser(null);
-        }
+        // A network or server failure does not establish session expiration.
       } finally {
-        if (active) setAuthLoading(false);
+        if (active && version === accountSessionVersion()) {
+          setAuthLoading(false);
+        }
       }
     }
   
+    function handleAuthChanged() {
+      advanceAccountSession();
+      clearAccountCaches();
+      currentUserIdRef.current = null;
+      setCurrentUser(null);
+      setAuthLoading(true);
+      refreshCurrentUser();
+    }
+
+    function handleLocalAuthChanged() {
+      notifyOtherTabs();
+      handleAuthChanged();
+    }
+
+    function handleStorage(event) {
+      if (event.key === authSignalKey) handleAuthChanged();
+    }
+
     refreshCurrentUser();
-    window.addEventListener("auth-changed", refreshCurrentUser);
+    window.addEventListener("auth-changed", handleLocalAuthChanged);
+    window.addEventListener("storage", handleStorage);
   
     return () => {
       active = false;
-      window.removeEventListener("auth-changed", refreshCurrentUser);
+      window.removeEventListener("auth-changed", handleLocalAuthChanged);
+      window.removeEventListener("storage", handleStorage);
     };
   }, [apiUrl, dispatch]);
 
@@ -119,6 +152,8 @@ useEffect(() => {
       currentUserIdRef.current = null;
       setCurrentUser(null);
       setSessionExpired(true);
+      setAuthLoading(false);
+      notifyOtherTabs();
       navigate("/sign-in", { replace: true });
     }
   
@@ -155,6 +190,8 @@ useEffect(() => {
         throw new Error(data.error?.message || "Could not log out.");
       }
 
+      advanceAccountSession();
+      notifyOtherTabs();
       dispatch(clearAccountTopics());
       dispatch(clearAccountQuizzes());
       currentUserIdRef.current = null;
@@ -266,6 +303,7 @@ useEffect(() => {
           </p>
         )}
         <Outlet
+          key={currentUser?.id ?? "guest"}
           context={{
             currentUser,
             setCurrentUser,

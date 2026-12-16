@@ -2,6 +2,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { useDispatch, useSelector } from "react-redux";
 import { requestErrorMessage } from "../utils/requestErrorMessage";
+import { accountSessionVersion, assertAccountSession } from "../utils/accountApiFetch";
 import {
   selectTopics,
   setAccountTopics,
@@ -44,31 +45,36 @@ export default function GuestDataImport({ currentUser, authLoading, apiUrl }) {
       }
     
       let active = true;
+      const version = accountSessionVersion();
     
       async function importGuestData() {
         setStatus("loading");
         setError("");
     
         try {
-          if (!importTaskRef.current) {
-            importTaskRef.current = (async () => {
+          if (importTaskRef.current?.userId !== currentUser.id ||
+              importTaskRef.current?.version !== version) {
+            const promise = (async () => {
               const snapshot = await getOrCreateGuestImportSnapshot({
                 topics: guestTopics,
                 quizzes: guestQuizzes,
                 cards: guestCards,
               });
     
+              assertAccountSession(version);
               return sendGuestImportSnapshot(apiUrl, snapshot);
             })();
+            importTaskRef.current = { userId: currentUser.id, version, promise };
           }
     
-          const accountData = await importTaskRef.current;
+          const accountData = await importTaskRef.current.promise;
     
           if (!active) {
             return;
           }
     
           await clearGuestImportSnapshot();
+          assertAccountSession(version);
     
           dispatch(setAccountTopics(accountData.topics));
           dispatch(setAccountQuizzes(accountData.quizzes));
@@ -77,7 +83,6 @@ export default function GuestDataImport({ currentUser, authLoading, apiUrl }) {
           dispatch(clearGuestCards());
     
           setStatus("success");
-          window.dispatchEvent(new Event("auth-changed"));
         } catch (importError) {
           if (active) {
             importTaskRef.current = null;

@@ -1,6 +1,7 @@
 
 const express = require("express");
 const pool = require("../db");
+const { logOperationalEvent } = require("../requestLogging");
 const {
   ApiError,
   requireAuth,
@@ -127,7 +128,7 @@ router.put(
         try {
           await client.query("ROLLBACK");
         } catch (rollbackError) {
-          console.error("Could not roll back card reordering:", rollbackError);
+          logOperationalEvent("card_reorder_rollback_failed");
         }
       }
 
@@ -194,7 +195,7 @@ router.post(
         try {
           await client.query("ROLLBACK");
         } catch (rollbackError) {
-          console.error("Could not roll back card creation:", rollbackError);
+          logOperationalEvent("card_creation_rollback_failed");
         }
       }
 
@@ -308,7 +309,7 @@ router.delete(
         try {
           await client.query("ROLLBACK");
         } catch (rollbackError) {
-          console.error("Could not roll back card deletion:", rollbackError);
+          logOperationalEvent("card_deletion_rollback_failed");
         }
       }
 

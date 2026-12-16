@@ -89,6 +89,6 @@ async function main() {
 }
 
 main().catch((error) => {
-  console.error("Seed failed:", error.message);
+  console.error("Development seed failed. Check the local database configuration.");
   process.exitCode = 1;
 });

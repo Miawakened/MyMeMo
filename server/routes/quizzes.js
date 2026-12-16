@@ -1,6 +1,7 @@
 
 const express = require("express");
 const pool = require("../db");
+const { logOperationalEvent } = require("../requestLogging");
 const {
   ApiError,
   requireAuth,
@@ -17,6 +18,7 @@ const {
 const receiveSingleImage = require("../uploadImage");
 const { saveImage, deleteImage, readImage } = require("../imageStorage");
 const imageUploadLimiter = require("../imageUploadLimiter");
+const { requireImageOwner } = require("../uploadOwnership");
 
 
 const router = express.Router();
@@ -96,7 +98,7 @@ router.post(
         try {
           await client.query("ROLLBACK");
         } catch (rollbackError) {
-          console.error("Could not roll back quiz creation:", rollbackError);
+          logOperationalEvent("quiz_rollback_failed");
         }
       }
 
@@ -146,29 +148,21 @@ router.get(
 router.post(
   "/:quizId/image",
   requireAuth,
-  validateParams(renameQuizParamsSchema),
   imageUploadLimiter,
+  validateParams(renameQuizParamsSchema),
+  requireImageOwner("quiz"),
   receiveSingleImage,
   async (req, res, next) => {
     let newImageKey;
+    let updateAttempted = false;
 
     try {
-      const current = await pool.query(
-        `SELECT image_key
-         FROM quizzes
-         WHERE id = $1 AND user_id = $2`,
-        [req.params.quizId, req.user.id]
-      );
-
-      if (current.rowCount === 0) {
-        return next(
-          new ApiError(404, "QUIZ_NOT_FOUND", "Quiz not found.")
-        );
-      }
+      const current = { rows: [req.imageOwner] };
 
       const saved = await saveImage(req.file);
       newImageKey = saved.imageKey;
 
+      updateAttempted = true;
       const result = await pool.query(
         `UPDATE quizzes
          SET icon = NULL, image_key = $1, updated_at = NOW()
@@ -192,17 +186,17 @@ router.post(
         try {
           await deleteImage(oldImageKey);
         } catch (cleanupError) {
-          console.error("Could not remove the previous quiz image:", cleanupError);
+          logOperationalEvent("quiz_image_cleanup_failed");
         }
       }
 
       res.status(200).json({ quiz: result.rows[0] });
     } catch (error) {
-      if (newImageKey) {
+      if (newImageKey && !updateAttempted) {
         try {
           await deleteImage(newImageKey);
         } catch (cleanupError) {
-          console.error("Could not remove the failed quiz image:", cleanupError);
+          logOperationalEvent("quiz_image_cleanup_failed");
         }
       }
 
@@ -320,11 +314,13 @@ router.patch(
       await client.query("COMMIT");
       transactionStarted = false;
 
+      client.release();
+      client = null;
       if (oldImageKey) {
         try {
           await deleteImage(oldImageKey);
         } catch (cleanupError) {
-          console.error("Could not remove the previous quiz image:", cleanupError);
+          logOperationalEvent("quiz_image_cleanup_failed");
         }
       }
 
@@ -334,7 +330,7 @@ router.patch(
         try {
           await client.query("ROLLBACK");
         } catch (rollbackError) {
-          console.error("Could not roll back quiz icon update:", rollbackError);
+          logOperationalEvent("quiz_icon_rollback_failed");
         }
       }
 
@@ -389,11 +385,13 @@ router.delete(
       await client.query("COMMIT");
       transactionStarted = false;
 
+      client.release();
+      client = null;
       if (oldImageKey) {
         try {
           await deleteImage(oldImageKey);
         } catch (cleanupError) {
-          console.error("Could not remove the deleted quiz image:", cleanupError);
+          logOperationalEvent("quiz_image_cleanup_failed");
         }
       }
 
@@ -403,7 +401,7 @@ router.delete(
         try {
           await client.query("ROLLBACK");
         } catch (rollbackError) {
-          console.error("Could not roll back quiz deletion:", rollbackError);
+          logOperationalEvent("quiz_rollback_failed");
         }
       }
 

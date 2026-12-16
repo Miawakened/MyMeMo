@@ -1,6 +1,7 @@
 
 const express = require("express");
 const pool = require("../db");
+const { logOperationalEvent } = require("../requestLogging");
 const { ApiError, requireAuth, validateBody, validateParams } = require("../middleware");
 const {
   createTopicSchema,
@@ -11,6 +12,7 @@ const {
 const receiveSingleImage = require("../uploadImage");
 const { saveImage, deleteImage, readImage } = require("../imageStorage");
 const imageUploadLimiter = require("../imageUploadLimiter");
+const { requireImageOwner } = require("../uploadOwnership");
 
 const router = express.Router();
 
@@ -87,29 +89,21 @@ router.get(
 router.post(
   "/:topicId/image",
   requireAuth,
-  validateParams(renameTopicParamsSchema),
   imageUploadLimiter,
+  validateParams(renameTopicParamsSchema),
+  requireImageOwner("topic"),
   receiveSingleImage,
   async (req, res, next) => {
     let newImageKey;
+    let updateAttempted = false;
 
     try {
-      const current = await pool.query(
-        `SELECT image_key
-         FROM topics
-         WHERE id = $1 AND user_id = $2`,
-        [req.params.topicId, req.user.id]
-      );
-
-      if (current.rowCount === 0) {
-        return next(
-          new ApiError(404, "TOPIC_NOT_FOUND", "Topic not found.")
-        );
-      }
+      const current = { rows: [req.imageOwner] };
 
       const saved = await saveImage(req.file);
       newImageKey = saved.imageKey;
 
+      updateAttempted = true;
       const result = await pool.query(
         `UPDATE topics
          SET icon = NULL, image_key = $1, updated_at = NOW()
@@ -133,17 +127,17 @@ router.post(
         try {
           await deleteImage(oldImageKey);
         } catch (cleanupError) {
-          console.error("Could not remove the previous topic image:", cleanupError);
+          logOperationalEvent("topic_image_cleanup_failed");
         }
       }
 
       res.status(200).json({ topic: result.rows[0] });
     } catch (error) {
-      if (newImageKey) {
+      if (newImageKey && !updateAttempted) {
         try {
           await deleteImage(newImageKey);
         } catch (cleanupError) {
-          console.error("Could not remove the failed topic image:", cleanupError);
+          logOperationalEvent("topic_image_cleanup_failed");
         }
       }
 
@@ -220,11 +214,13 @@ router.patch(
       await client.query("COMMIT");
       transactionStarted = false;
 
+      client.release();
+      client = null;
       if (oldImageKey) {
         try {
           await deleteImage(oldImageKey);
         } catch (cleanupError) {
-          console.error("Could not remove the previous topic image:", cleanupError);
+          logOperationalEvent("topic_image_cleanup_failed");
         }
       }
 
@@ -234,7 +230,7 @@ router.patch(
         try {
           await client.query("ROLLBACK");
         } catch (rollbackError) {
-          console.error("Could not roll back topic icon update:", rollbackError);
+          logOperationalEvent("topic_rollback_failed");
         }
       }
 
@@ -303,13 +299,15 @@ router.delete(
       await client.query("COMMIT");
       transactionStarted = false;
 
+      client.release();
+      client = null;
       const imageKeys = [topicImageKey, ...quizImageKeys].filter(Boolean);
 
       for (const imageKey of imageKeys) {
         try {
           await deleteImage(imageKey);
         } catch (cleanupError) {
-          console.error("Could not remove an image from the deleted topic:", cleanupError);
+          logOperationalEvent("topic_image_cleanup_failed");
         }
       }
 
@@ -319,7 +317,7 @@ router.delete(
         try {
           await client.query("ROLLBACK");
         } catch (rollbackError) {
-          console.error("Could not roll back topic deletion:", rollbackError);
+          logOperationalEvent("topic_rollback_failed");
         }
       }
 

@@ -9,6 +9,7 @@ const {
 } = require("@aws-sdk/client-s3");
 const { ApiError } = require("./middleware");
 const config = require("./config");
+const { r2Ms } = require("./runtimeLimits");
 
 const uploadDirectory = path.join(__dirname, "uploads");
 const storageMode = config.imageStorage;
@@ -35,12 +36,24 @@ if (storageMode === "r2") {
 
   r2Client = new S3Client({
     region: "auto",
+    maxAttempts: 1,
     endpoint: `https://${config.r2AccountId}.r2.cloudflarestorage.com`,
     credentials: {
       accessKeyId: config.r2AccessKeyId,
       secretAccessKey: config.r2SecretAccessKey,
     },
   });
+}
+
+async function sendR2(command, consume = (response) => response) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), r2Ms);
+  try {
+    const response = await r2Client.send(command, { abortSignal: controller.signal });
+    return await consume(response);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 function detectImageType(buffer) {
@@ -90,7 +103,7 @@ async function saveImage(file) {
   const imageKey = `${crypto.randomUUID()}.${detectedType.extension}`;
 
   if (storageMode === "r2") {
-    await r2Client.send(
+    await sendR2(
       new PutObjectCommand({
         Bucket: config.r2BucketName,
         Key: imageKey,
@@ -116,7 +129,7 @@ async function deleteImage(imageKey) {
   }
 
   if (storageMode === "r2") {
-    await r2Client.send(
+    await sendR2(
       new DeleteObjectCommand({
         Bucket: config.r2BucketName,
         Key: imageKey,
@@ -136,14 +149,13 @@ async function readImage(imageKey) {
 
   if (storageMode === "r2") {
     try {
-      const response = await r2Client.send(
+      buffer = await sendR2(
         new GetObjectCommand({
           Bucket: config.r2BucketName,
           Key: imageKey,
-        })
+        }),
+        async (response) => Buffer.from(await response.Body.transformToByteArray())
       );
-
-      buffer = Buffer.from(await response.Body.transformToByteArray());
     } catch (error) {
       if (
         error.name === "NoSuchKey" ||

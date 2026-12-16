@@ -7,6 +7,10 @@ const cardsRouter = require("./routes/cards");
 const helmet = require("helmet");
 const cors = require("cors");
 const config = require("./config");
+const { globalRequestLimiter } = require("./globalRequestLimiter");
+const { requestLogging } = require("./requestLogging");
+const { jsonBodyParser } = require("./jsonBodyParser");
+const { privateApiCache } = require("./privateApiCache");
 const {
   ApiError,
   notFoundHandler,
@@ -15,6 +19,10 @@ const {
 
 const app = express();
 app.set("trust proxy", 1);
+// First middleware so every request gets a server-generated ID and is logged,
+// including requests rejected by later middleware.
+app.use(requestLogging);
+app.use("/api", privateApiCache);
 app.use(helmet());
 app.use(
   cors({
@@ -22,6 +30,11 @@ app.use(
     credentials: true,
   })
 );
+
+// Apply before origin validation, body parsing, authentication queries, and
+// route handlers. The global limiter is opt-in until the production proxy IP
+// chain has been verified; route-specific limits remain enabled regardless.
+app.use(globalRequestLimiter);
 
 const safeMethods = new Set(["GET", "HEAD", "OPTIONS"]);
 
@@ -31,6 +44,7 @@ app.use((req, res, next) => {
   }
 
   if (req.get("Origin") !== config.webOrigin) {
+    res.locals.requestLogEvent = "origin_rejected";
     return next(
       new ApiError(
         403,
@@ -43,19 +57,7 @@ app.use((req, res, next) => {
   return next();
 });
 
-const defaultJsonParser = express.json({ limit: "10kb" });
-const guestImportJsonParser = express.json({ limit: "10mb" });
-
-app.use((req, res, next) => {
-  if (
-    req.method === "POST" &&
-    req.path === "/api/auth/import-guest-data"
-  ) {
-    return guestImportJsonParser(req, res, next);
-  }
-
-  return defaultJsonParser(req, res, next);
-});
+app.use(jsonBodyParser);
 const PORT = config.port;
 
 app.get("/api/health", (req, res) => {
@@ -69,6 +71,10 @@ app.use("/api/quizzes", quizzesRouter);
 app.use(notFoundHandler);
 app.use(errorHandler);
 
-app.listen(PORT, () => {
-  console.log(`API server listening at http://localhost:${PORT}`);
-});
+if (require.main === module) {
+  app.listen(PORT, () => {
+    console.log(`API server listening at http://localhost:${PORT}`);
+  });
+}
+
+module.exports = app;

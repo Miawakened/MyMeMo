@@ -2,7 +2,7 @@
 import localForage from "localforage";
 import { v4 as uuidv4 } from "uuid";
 import { ALL_ICONS } from "../data/icons";
-import { accountApiFetch } from "./accountApiFetch";
+import { accountApiFetch, accountSessionVersion, assertAccountSession } from "./accountApiFetch";
 
 const pendingImportKey = "mymemo:pending-guest-import";
 
@@ -133,6 +133,7 @@ async function readImportResponse(response, fallbackMessage) {
 }
 
 export async function sendGuestImportSnapshot(apiUrl, snapshot) {
+  const version = accountSessionVersion();
   const importResponse = await accountApiFetch(
     `${apiUrl}/api/auth/import-guest-data`,
     {
@@ -149,6 +150,7 @@ export async function sendGuestImportSnapshot(apiUrl, snapshot) {
     const imageBlob = await fetch(image.dataUrl).then((response) =>
       response.blob()
     );
+    assertAccountSession(version);
 
     const extensionByType = {
       "image/jpeg": "jpg",
@@ -187,6 +189,7 @@ export async function sendGuestImportSnapshot(apiUrl, snapshot) {
     );
   }
 
+  assertAccountSession(version);
   const [topicsResponse, quizzesResponse] = await Promise.all([
     accountApiFetch(`${apiUrl}/api/topics`, { credentials: "include" }),
     accountApiFetch(`${apiUrl}/api/quizzes`, { credentials: "include" }),

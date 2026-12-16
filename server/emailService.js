@@ -1,6 +1,8 @@
 
 const { Resend } = require("resend");
+const { logOperationalEvent } = require("./requestLogging");
 const config = require("./config");
+const { emailMs } = require("./runtimeLimits");
 
 async function sendEmail({ to, subject, text, html }) {
   if (
@@ -19,11 +21,14 @@ async function sendEmail({ to, subject, text, html }) {
     text,
     html,
     replyTo: config.supportEmail || undefined,
-  });
+  }, { signal: AbortSignal.timeout(emailMs) });
 
   if (error) {
-    console.error("Resend could not send an email.");
-    throw new Error("The email provider could not send the message.");
+    logOperationalEvent("email_delivery_failed");
+    const failure = new Error("The email provider could not send the message.");
+    failure.deliveryRejected = Number(error.statusCode) >= 400 &&
+      Number(error.statusCode) < 500 && Number(error.statusCode) !== 408;
+    throw failure;
   }
 }
 

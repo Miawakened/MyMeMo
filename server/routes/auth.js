@@ -4,7 +4,16 @@ const { rateLimit } = require("express-rate-limit");
 const argon2 = require("argon2");
 const pool = require("../db");
 const config = require("../config");
+const { logOperationalEvent } = require("../requestLogging");
 const { deleteImage } = require("../imageStorage");
+const { resetPasswordWithToken } = require("../passwordResetService");
+const { refreshSessionActivity } = require("../sessionActivity");
+const {
+  reserveEmailRecipient,
+  markEmailRecipientSent,
+  releaseEmailRecipient,
+  RECIPIENT_COOLDOWN_MINUTES,
+} = require("../emailCooldown");
 const {
   sendVerificationEmail,
   sendPasswordResetEmail,
@@ -28,9 +37,127 @@ const {
   deleteAccountSchema,
   verifyEmailChangeSchema,
 } = require("../schemas/auth");
-const { guestImportSchema } = require("../schemas/guestImport");
+const {
+  guestImportSchema,
+  exceedsGuestImportLimits,
+  MAX_IMPORTED_TOPICS,
+  MAX_IMPORTED_QUIZZES,
+  MAX_IMPORTED_CARDS,
+  MAX_IMPORTED_RECORDS,
+} = require("../schemas/guestImport");
 
 const router = express.Router();
+
+const EMAIL_TOKEN_TABLES = new Set([
+  "verification_tokens",
+  "password_reset_tokens",
+]);
+
+async function cleanupEmailToken(table, userId, tokenHash) {
+  if (!EMAIL_TOKEN_TABLES.has(table)) return;
+  try {
+    await pool.query(
+      `DELETE FROM ${table} WHERE user_id = $1 AND token_hash = $2`,
+      [userId, tokenHash]
+    );
+  } catch {
+    logOperationalEvent("email_token_cleanup_failed");
+  }
+}
+
+async function cleanupOlderEmailTokens(table, userId, keepTokenHash) {
+  if (!EMAIL_TOKEN_TABLES.has(table)) return;
+  try {
+    await pool.query(
+      `DELETE FROM ${table} WHERE user_id = $1 AND token_hash <> $2`,
+      [userId, keepTokenHash]
+    );
+  } catch {
+    logOperationalEvent("email_token_cleanup_failed");
+  }
+}
+
+async function finishEmailCooldown(reservation) {
+  if (!reservation) return;
+  try {
+    if (!(await markEmailRecipientSent(pool, reservation))) {
+      logOperationalEvent("email_cooldown_finalize_failed");
+    }
+  } catch {
+    // The reservation lease expires automatically if finalization cannot run.
+    logOperationalEvent("email_cooldown_finalize_failed");
+  }
+}
+
+async function releaseEmailCooldown(reservation) {
+  if (!reservation) return;
+  try {
+    await releaseEmailRecipient(pool, reservation);
+  } catch {
+    // The short lease expires automatically if cleanup cannot run.
+    logOperationalEvent("email_cooldown_release_failed");
+  }
+}
+
+async function reservePublicEmailCooldown(email) {
+  try {
+    return await reserveEmailRecipient(pool, email);
+  } catch {
+    // Fail closed without revealing whether the requested account exists.
+    logOperationalEvent("email_cooldown_store_failed");
+    return null;
+  }
+}
+
+const guestImportJsonParser = express.json({ limit: "10mb" });
+
+function requireGuestImportAuth(req, res, next) {
+  return requireAuth(req, res, (error) => {
+    // Do not keep a rejected connection open while an unread upload drains.
+    if (error && !req.readableEnded) res.setHeader("Connection", "close");
+    return next(error);
+  }, { deferSessionTouch: true });
+}
+
+async function touchGuestImportSession(client, tokenHash) {
+  const result = await client.query(
+    `UPDATE sessions SET last_used_at = NOW()
+     WHERE token_hash = $1 AND expires_at > clock_timestamp()
+       AND (last_used_at IS NULL OR last_used_at <= NOW() - INTERVAL '5 minutes')`,
+    [tokenHash]
+  );
+  if (result.rowCount === 0) {
+    const valid = await client.query(
+      "SELECT token_hash FROM sessions WHERE token_hash = $1 AND expires_at > clock_timestamp()",
+      [tokenHash]
+    );
+    if (!valid.rowCount) throw new ApiError(401, "NOT_SIGNED_IN", "Sign in required.");
+  }
+}
+
+function validateGuestImportBody(req, res, next) {
+  // Reject oversized arrays before Zod visits every element of an otherwise
+  // small JSON body containing many invalid records.
+  if (exceedsGuestImportLimits(req.body)) {
+    return next(new ApiError(
+      400,
+      "GUEST_IMPORT_LIMIT_EXCEEDED",
+      `This guest library exceeds the import limits (${MAX_IMPORTED_TOPICS} topics, ${MAX_IMPORTED_QUIZZES} quizzes, ${MAX_IMPORTED_CARDS} cards, and ${MAX_IMPORTED_RECORDS} total records). Nothing was imported; your guest data is still saved on this device.`
+    ));
+  }
+
+  const result = guestImportSchema.safeParse(req.body);
+  if (result.success) {
+    req.body = result.data;
+    return next();
+  }
+
+  return next(new ApiError(
+    400,
+    "INVALID_GUEST_IMPORT",
+    "Some guest topics, quizzes, or cards are invalid or disconnected. Nothing was imported; your guest data is still saved on this device."
+  ));
+}
 
 function getSessionToken(req) {
   const cookieHeader = req.headers.cookie || "";
@@ -137,19 +264,15 @@ router.post(
   validateBody(signUpSchema),
   async (req, res, next) => {
     const canSendEmail =
-  config.emailProvider === "resend" &&
-  config.emailApiKey &&
-  config.emailFrom;
+      config.emailProvider === "resend" &&
+      config.emailApiKey &&
+      config.emailFrom;
 
-if (!canSendEmail && process.env.NODE_ENV !== "development") {
-  return next(
-    new ApiError(
-      503,
-      "EMAIL_NOT_CONFIGURED",
-      "Email delivery is not configured."
-    )
-  );
-}
+    if (!canSendEmail && process.env.NODE_ENV !== "development") {
+      return next(
+        new ApiError(503, "EMAIL_NOT_CONFIGURED", "Email delivery is not configured.")
+      );
+    }
 
     const { email, password } = req.body;
     let client;
@@ -185,6 +308,8 @@ if (!canSendEmail && process.env.NODE_ENV !== "development") {
 
       await client.query("COMMIT");
       transactionStarted = false;
+      client.release();
+      client = null;
 
       const verificationUrl = new URL("/verify-email", config.webOrigin);
       verificationUrl.searchParams.set("token", rawToken);
@@ -192,29 +317,32 @@ if (!canSendEmail && process.env.NODE_ENV !== "development") {
       let verificationMessage;
 
       if (canSendEmail) {
+        let reservation;
         try {
-          await sendVerificationEmail(
-            result.rows[0].email,
-            verificationUrl.toString()
-          );
-          verificationMessage =
-            "Account created. Check your email for a verification link.";
+          reservation = await reserveEmailRecipient(pool, result.rows[0].email);
+          if (!reservation) {
+            verificationMessage = `Account created. A message was recently sent to this address; you can request another verification link after ${RECIPIENT_COOLDOWN_MINUTES} minutes.`;
+          } else {
+            await sendVerificationEmail(result.rows[0].email, verificationUrl.toString());
+            await finishEmailCooldown(reservation);
+            verificationMessage = "Account created. Check your email for a verification link.";
+          }
         } catch (emailError) {
-          console.error("Verification email could not be sent.");
+          if (emailError.deliveryRejected) await releaseEmailCooldown(reservation);
+          else await finishEmailCooldown(reservation);
+          logOperationalEvent("email_delivery_failed");
 
           if (process.env.NODE_ENV === "development") {
-            console.log("Local verification link:", verificationUrl.toString());
             verificationMessage =
-              "Account created, but email sending failed. Use the local link in the backend terminal.";
+              "Account created, but email sending failed. Configure email delivery and request a replacement link.";
           } else {
             verificationMessage =
               "Account created, but the verification email could not be sent. Please request a replacement link.";
           }
         }
       } else {
-        console.log("Local verification link:", verificationUrl.toString());
         verificationMessage =
-          "Account created. Use the local verification link in the backend terminal.";
+          "Account created. Email delivery is not configured in this environment.";
       }
 
       res.status(201).json({
@@ -230,7 +358,7 @@ if (!canSendEmail && process.env.NODE_ENV !== "development") {
         try {
           await client.query("ROLLBACK");
         } catch (rollbackError) {
-          console.error("Signup rollback failed:", rollbackError.message);
+          logOperationalEvent("signup_rollback_failed");
         }
       }
 
@@ -258,8 +386,9 @@ if (!canSendEmail && process.env.NODE_ENV !== "development") {
 
 router.post(
   "/import-guest-data",
-  requireAuth,
-  validateBody(guestImportSchema),
+  requireGuestImportAuth,
+  guestImportJsonParser,
+  validateGuestImportBody,
   async (req, res, next) => {
     let client;
     let transactionStarted = false;
@@ -302,6 +431,7 @@ router.post(
           );
         }
 
+        await touchGuestImportSession(client, req.authSessionHash);
         await client.query("COMMIT");
         transactionStarted = false;
 
@@ -341,6 +471,7 @@ router.post(
         );
       }
 
+      await touchGuestImportSession(client, req.authSessionHash);
       await client.query("COMMIT");
       transactionStarted = false;
 
@@ -358,7 +489,7 @@ router.post(
         try {
           await client.query("ROLLBACK");
         } catch (rollbackError) {
-          console.error("Guest import rollback failed:", rollbackError.message);
+          logOperationalEvent("guest_import_rollback_failed");
         }
       }
 
@@ -448,31 +579,39 @@ router.post(
   validateBody(resendVerificationSchema),
   async (req, res, next) => {
     const canSendEmail =
-  config.emailProvider === "resend" &&
-  config.emailApiKey &&
-  config.emailFrom;
-
-if (!canSendEmail && process.env.NODE_ENV !== "development") {
-  return next(
-    new ApiError(
-      503,
-      "EMAIL_NOT_CONFIGURED",
-      "Email delivery is not configured."
-    )
-  );
-}
+      config.emailProvider === "resend" && config.emailApiKey && config.emailFrom;
+    if (!canSendEmail && process.env.NODE_ENV !== "development") {
+      return next(new ApiError(503, "EMAIL_NOT_CONFIGURED", "Email delivery is not configured."));
+    }
 
     let client;
     let transactionStarted = false;
     let verificationUrl = null;
+    let verificationTokenHash = null;
+    let recipientEmail = null;
+    let recipientUserId = null;
+    let reservation = null;
 
     try {
+      if (canSendEmail) {
+        const candidate = await pool.query(
+          `SELECT id, email FROM users
+           WHERE email_normalized = $1 AND email_verified_at IS NULL`,
+          [req.body.email]
+        );
+        if (candidate.rowCount > 0) {
+          recipientEmail = candidate.rows[0].email;
+          recipientUserId = candidate.rows[0].id;
+          reservation = await reservePublicEmailCooldown(recipientEmail);
+        }
+      }
+
       client = await pool.connect();
       await client.query("BEGIN");
       transactionStarted = true;
 
       const userResult = await client.query(
-        `SELECT id
+        `SELECT id, email
          FROM users
          WHERE email_normalized = $1
            AND email_verified_at IS NULL
@@ -480,16 +619,13 @@ if (!canSendEmail && process.env.NODE_ENV !== "development") {
         [req.body.email]
       );
 
-      if (userResult.rowCount > 0) {
+      if (userResult.rowCount > 0 && (!canSendEmail || reservation)) {
         const userId = userResult.rows[0].id;
-
-        await client.query(
-          "DELETE FROM verification_tokens WHERE user_id = $1",
-          [userId]
-        );
+        recipientEmail = userResult.rows[0].email;
+        recipientUserId = userId;
 
         const rawToken = crypto.randomBytes(32).toString("hex");
-        const tokenHash = crypto
+        verificationTokenHash = crypto
           .createHash("sha256")
           .update(rawToken)
           .digest("hex");
@@ -497,7 +633,7 @@ if (!canSendEmail && process.env.NODE_ENV !== "development") {
         await client.query(
           `INSERT INTO verification_tokens (token_hash, user_id, expires_at)
            VALUES ($1, $2, NOW() + INTERVAL '24 hours')`,
-          [tokenHash, userId]
+          [verificationTokenHash, userId]
         );
 
         verificationUrl = new URL("/verify-email", config.webOrigin);
@@ -506,44 +642,39 @@ if (!canSendEmail && process.env.NODE_ENV !== "development") {
 
       await client.query("COMMIT");
       transactionStarted = false;
+      client.release();
+      client = null;
 
-      let message =
+      const message =
         "If an unverified account exists for that email, a verification link will be sent.";
 
       if (verificationUrl && canSendEmail) {
         try {
-          const userResult = await pool.query(
-            "SELECT email FROM users WHERE email_normalized = $1",
-            [req.body.email]
-          );
           await sendVerificationEmail(
-            userResult.rows[0].email,
+            recipientEmail,
             verificationUrl.toString()
           );
+          await finishEmailCooldown(reservation);
+          await cleanupOlderEmailTokens(
+            "verification_tokens",
+            recipientUserId,
+            verificationTokenHash
+          );
         } catch (emailError) {
-          console.error("Verification email could not be sent.");
-          const canSendEmail =
-            config.emailProvider === "resend" &&
-            config.emailApiKey &&
-            config.emailFrom;
-
-          if (!canSendEmail && process.env.NODE_ENV !== "development") {
-            return next(
-              new ApiError(
-                503,
-                "EMAIL_NOT_CONFIGURED",
-                "Email delivery is not configured."
-              )
-            );
+          if (emailError.deliveryRejected) {
+            await cleanupEmailToken("verification_tokens", recipientUserId, verificationTokenHash);
+            await releaseEmailCooldown(reservation);
+          } else {
+            await finishEmailCooldown(reservation);
           }
-          console.log("Local verification link:", verificationUrl.toString());
-          message =
-            "If an unverified account exists, use the replacement link in the backend terminal.";
+          reservation = null;
+          logOperationalEvent("email_delivery_failed");
         }
-      } else if (verificationUrl) {
-        console.log("Local verification link:", verificationUrl.toString());
-        message =
-          "If an unverified account exists, a replacement link will appear in the backend terminal.";
+      }
+
+      if (!verificationUrl && reservation) {
+        await releaseEmailCooldown(reservation);
+        reservation = null;
       }
 
       res.status(200).json({
@@ -554,9 +685,11 @@ if (!canSendEmail && process.env.NODE_ENV !== "development") {
         try {
           await client.query("ROLLBACK");
         } catch (rollbackError) {
-          console.error("Resend rollback failed:", rollbackError.message);
+          logOperationalEvent("verification_rollback_failed");
         }
       }
+
+      if (reservation) await releaseEmailCooldown(reservation);
 
       return next(error);
     } finally {
@@ -623,31 +756,39 @@ router.post(
   validateBody(passwordResetRequestSchema),
   async (req, res, next) => {
     const canSendEmail =
-    config.emailProvider === "resend" &&
-    config.emailApiKey &&
-    config.emailFrom;
-
-  if (!canSendEmail && process.env.NODE_ENV !== "development") {
-    return next(
-      new ApiError(
-        503,
-        "EMAIL_NOT_CONFIGURED",
-        "Email delivery is not configured."
-      )
-    );
-  }
+      config.emailProvider === "resend" && config.emailApiKey && config.emailFrom;
+    if (!canSendEmail && process.env.NODE_ENV !== "development") {
+      return next(new ApiError(503, "EMAIL_NOT_CONFIGURED", "Email delivery is not configured."));
+    }
 
     let client;
     let transactionStarted = false;
     let resetUrl = null;
+    let resetTokenHash = null;
+    let recipientEmail = null;
+    let recipientUserId = null;
+    let reservation = null;
 
     try {
+      if (canSendEmail) {
+        const candidate = await pool.query(
+          `SELECT id, email FROM users
+           WHERE email_normalized = $1 AND email_verified_at IS NOT NULL`,
+          [req.body.email]
+        );
+        if (candidate.rowCount > 0) {
+          recipientEmail = candidate.rows[0].email;
+          recipientUserId = candidate.rows[0].id;
+          reservation = await reservePublicEmailCooldown(recipientEmail);
+        }
+      }
+
       client = await pool.connect();
       await client.query("BEGIN");
       transactionStarted = true;
 
       const userResult = await client.query(
-        `SELECT id
+        `SELECT id, email
          FROM users
          WHERE email_normalized = $1
            AND email_verified_at IS NOT NULL
@@ -655,16 +796,13 @@ router.post(
         [req.body.email]
       );
 
-      if (userResult.rowCount > 0) {
+      if (userResult.rowCount > 0 && (!canSendEmail || reservation)) {
         const userId = userResult.rows[0].id;
-
-        await client.query(
-          "DELETE FROM password_reset_tokens WHERE user_id = $1",
-          [userId]
-        );
+        recipientEmail = userResult.rows[0].email;
+        recipientUserId = userId;
 
         const rawToken = crypto.randomBytes(32).toString("hex");
-        const tokenHash = crypto
+        resetTokenHash = crypto
           .createHash("sha256")
           .update(rawToken)
           .digest("hex");
@@ -672,7 +810,7 @@ router.post(
         await client.query(
           `INSERT INTO password_reset_tokens (token_hash, user_id, expires_at)
            VALUES ($1, $2, NOW() + INTERVAL '1 hour')`,
-          [tokenHash, userId]
+          [resetTokenHash, userId]
         );
 
         resetUrl = new URL("/reset-password", config.webOrigin);
@@ -681,34 +819,39 @@ router.post(
 
       await client.query("COMMIT");
       transactionStarted = false;
+      client.release();
+      client = null;
 
-      let message =
+      const message =
         "If a verified account exists for that email, password-reset instructions will be sent.";
 
       if (resetUrl && canSendEmail) {
         try {
-          const emailResult = await pool.query(
-            "SELECT email FROM users WHERE email_normalized = $1",
-            [req.body.email]
-          );
-
           await sendPasswordResetEmail(
-            emailResult.rows[0].email,
+            recipientEmail,
             resetUrl.toString()
           );
+          await finishEmailCooldown(reservation);
+          await cleanupOlderEmailTokens(
+            "password_reset_tokens",
+            recipientUserId,
+            resetTokenHash
+          );
         } catch (emailError) {
-          console.error("Password-reset email could not be sent.");
-
-          if (process.env.NODE_ENV === "development") {
-            console.log("Local password reset link:", resetUrl.toString());
-            message =
-              "If a verified account exists, use the reset link in the backend terminal.";
+          if (emailError.deliveryRejected) {
+            await cleanupEmailToken("password_reset_tokens", recipientUserId, resetTokenHash);
+            await releaseEmailCooldown(reservation);
+          } else {
+            await finishEmailCooldown(reservation);
           }
+          reservation = null;
+          logOperationalEvent("email_delivery_failed");
         }
-      } else if (resetUrl) {
-        console.log("Local password reset link:", resetUrl.toString());
-        message =
-          "If a verified account exists, a reset link will appear in the backend terminal.";
+      }
+
+      if (!resetUrl && reservation) {
+        await releaseEmailCooldown(reservation);
+        reservation = null;
       }
 
       res.status(200).json({
@@ -719,9 +862,11 @@ router.post(
         try {
           await client.query("ROLLBACK");
         } catch (rollbackError) {
-          console.error("Password-reset rollback failed:", rollbackError.message);
+          logOperationalEvent("password_reset_rollback_failed");
         }
       }
+
+      if (reservation) await releaseEmailCooldown(reservation);
 
       return next(error);
     } finally {
@@ -737,35 +882,22 @@ router.post(
   passwordResetLimiter,
   validateBody(resetPasswordSchema),
   async (req, res, next) => {
-    let client;
-    let transactionStarted = false;
-
     try {
       const { token, newPassword } = req.body;
       const tokenHash = crypto
         .createHash("sha256")
         .update(token)
         .digest("hex");
-      const passwordHash = await argon2.hash(newPassword, {
-        type: argon2.argon2id,
+      const reset = await resetPasswordWithToken({
+        pool,
+        tokenHash,
+        newPassword,
+        hashPassword: (password) => argon2.hash(password, {
+          type: argon2.argon2id,
+        }),
       });
 
-      client = await pool.connect();
-      await client.query("BEGIN");
-      transactionStarted = true;
-
-      const tokenResult = await client.query(
-        `DELETE FROM password_reset_tokens
-         WHERE token_hash = $1
-           AND expires_at > NOW()
-         RETURNING user_id`,
-        [tokenHash]
-      );
-
-      if (tokenResult.rowCount === 0) {
-        await client.query("ROLLBACK");
-        transactionStarted = false;
-
+      if (!reset.valid) {
         return next(
           new ApiError(
             400,
@@ -775,57 +907,19 @@ router.post(
         );
       }
 
-      const userId = tokenResult.rows[0].user_id;
-
-      const userResult = await client.query(
-        "SELECT email FROM users WHERE id = $1",
-        [userId]
-      );
-      const userEmail = userResult.rows[0].email;
-
-      await client.query(
-        `UPDATE users
-         SET password_hash = $1,
-             updated_at = NOW()
-         WHERE id = $2`,
-        [passwordHash, userId]
-      );
-
-      await client.query(
-        "DELETE FROM password_reset_tokens WHERE user_id = $1",
-        [userId]
-      );
-
-      await client.query("DELETE FROM sessions WHERE user_id = $1", [userId]);
-
-      await client.query("COMMIT");
-      transactionStarted = false;
-
       clearSessionCookie(res);
 
       try {
-        await sendPasswordChangedEmail(userEmail);
+        await sendPasswordChangedEmail(reset.userEmail);
       } catch {
-        console.error("Password-change notification email could not be sent.");
+        logOperationalEvent("password_change_notification_failed");
       }
 
       res.status(200).json({
         message: "Password reset successfully. Please sign in with your new password.",
       });
     } catch (error) {
-      if (client && transactionStarted) {
-        try {
-          await client.query("ROLLBACK");
-        } catch (rollbackError) {
-          console.error("Password-reset rollback failed:", rollbackError.message);
-        }
-      }
-
       return next(error);
-    } finally {
-      if (client) {
-        client.release();
-      }
     }
   }
 );
@@ -845,7 +939,8 @@ router.get("/me", async (req, res, next) => {
       .digest("hex");
 
     const result = await pool.query(
-      `SELECT u.id, u.email, u.email_verified_at
+      `SELECT u.id, u.email, u.email_verified_at,
+              (s.last_used_at IS NULL OR s.last_used_at <= NOW() - INTERVAL '5 minutes') AS needs_touch
        FROM sessions s
        JOIN users u ON u.id = s.user_id
        WHERE s.token_hash = $1
@@ -858,10 +953,7 @@ router.get("/me", async (req, res, next) => {
       return next(new ApiError(401, "NOT_SIGNED_IN", "Sign in required."));
     }
 
-    await pool.query(
-      "UPDATE sessions SET last_used_at = NOW() WHERE token_hash = $1",
-      [tokenHash]
-    );
+    if (result.rows[0].needs_touch !== false) await refreshSessionActivity(pool, tokenHash);
 
     res.status(200).json({
       user: {
@@ -881,6 +973,7 @@ router.post(
   requireAuth,
   validateBody(emailChangeRequestSchema),
   async (req, res, next) => {
+    let reservation = null;
     try {
       const { newEmail, currentPassword } = req.body;
 
@@ -927,6 +1020,23 @@ router.post(
         );
       }
 
+      reservation = await reserveEmailRecipient(pool, newEmail);
+      if (!reservation) {
+        return next(
+          new ApiError(
+            429,
+            "EMAIL_COOLDOWN",
+            `A message was recently sent to this address. Try again after ${RECIPIENT_COOLDOWN_MINUTES} minutes.`
+          )
+        );
+      }
+
+      const previousTokenResult = await pool.query(
+        `SELECT new_email, new_email_normalized, token_hash, expires_at, created_at
+         FROM email_change_tokens WHERE user_id = $1`,
+        [req.user.id]
+      );
+      const previousToken = previousTokenResult.rows[0] || null;
       const rawToken = crypto.randomBytes(32).toString("hex");
       const tokenHash = crypto
         .createHash("sha256")
@@ -936,29 +1046,69 @@ router.post(
       const confirmationUrl = new URL("/change-email", config.webOrigin);
       confirmationUrl.searchParams.set("token", rawToken);
 
-      await pool.query(
-        `INSERT INTO email_change_tokens
-           (user_id, new_email, new_email_normalized, token_hash, expires_at)
-         VALUES ($1, $2, $3, $4, NOW() + INTERVAL '1 hour')
-         ON CONFLICT (user_id) DO UPDATE
-         SET new_email = EXCLUDED.new_email,
-             new_email_normalized = EXCLUDED.new_email_normalized,
-             token_hash = EXCLUDED.token_hash,
-             expires_at = EXCLUDED.expires_at,
-             created_at = NOW()`,
-        [req.user.id, newEmail, newEmail, tokenHash]
-      );
+      let sendAttempted = false;
+      try {
+        await pool.query(
+          `INSERT INTO email_change_tokens
+             (user_id, new_email, new_email_normalized, token_hash, expires_at)
+           VALUES ($1, $2, $3, $4, NOW() + INTERVAL '1 hour')
+           ON CONFLICT (user_id) DO UPDATE
+           SET new_email = EXCLUDED.new_email,
+               new_email_normalized = EXCLUDED.new_email_normalized,
+               token_hash = EXCLUDED.token_hash,
+               expires_at = EXCLUDED.expires_at,
+               created_at = NOW()`,
+          [req.user.id, newEmail, newEmail, tokenHash]
+        );
 
-      await sendEmailChangeVerification(
-        newEmail,
-        confirmationUrl.toString()
-      );
+        sendAttempted = true;
+        await sendEmailChangeVerification(
+          newEmail,
+          confirmationUrl.toString()
+        );
+        await finishEmailCooldown(reservation);
+      } catch (deliveryOrStoreError) {
+        if (sendAttempted && !deliveryOrStoreError.deliveryRejected) {
+          await finishEmailCooldown(reservation);
+          reservation = null;
+          throw deliveryOrStoreError;
+        }
+        try {
+          if (previousToken) {
+            await pool.query(
+              `UPDATE email_change_tokens
+               SET new_email = $3, new_email_normalized = $4, token_hash = $5,
+                   expires_at = $6, created_at = $7
+               WHERE user_id = $1 AND token_hash = $2`,
+              [
+                req.user.id,
+                tokenHash,
+                previousToken.new_email,
+                previousToken.new_email_normalized,
+                previousToken.token_hash,
+                previousToken.expires_at,
+                previousToken.created_at,
+              ]
+            );
+          } else {
+            await pool.query(
+              "DELETE FROM email_change_tokens WHERE user_id = $1 AND token_hash = $2",
+              [req.user.id, tokenHash]
+            );
+          }
+        } finally {
+          await releaseEmailCooldown(reservation);
+          reservation = null;
+        }
+        throw deliveryOrStoreError;
+      }
 
       res.status(200).json({
         message:
           "Confirmation link sent to your new email. Your current email stays active until you confirm it.",
       });
     } catch (error) {
+      if (reservation) await releaseEmailCooldown(reservation);
       if (error.code === "23505") {
         return next(
           new ApiError(409, "EMAIL_IN_USE", "That email address is already in use or pending confirmation.")
@@ -1041,7 +1191,7 @@ router.post(
         try {
           await client.query("ROLLBACK");
         } catch (rollbackError) {
-          console.error("Email-change rollback failed:", rollbackError.message);
+          logOperationalEvent("email_change_rollback_failed");
         }
       }
 
@@ -1133,13 +1283,15 @@ router.delete(
       await client.query("COMMIT");
       transactionStarted = false;
 
+      client.release();
+      client = null;
       clearSessionCookie(res);
 
       for (const imageKey of imageKeys) {
         try {
           await deleteImage(imageKey);
         } catch (cleanupError) {
-          console.error("Could not remove an image from a deleted account.");
+          logOperationalEvent("account_image_cleanup_failed");
         }
       }
 
@@ -1149,7 +1301,7 @@ router.delete(
         try {
           await client.query("ROLLBACK");
         } catch (rollbackError) {
-          console.error("Account-deletion rollback failed.");
+          logOperationalEvent("account_deletion_rollback_failed");
         }
       }
 

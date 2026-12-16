@@ -1,9 +1,14 @@
 
 const path = require("path");
 
-require("dotenv").config({
-  path: path.join(__dirname, ".env"),
-});
+// Tests provide synthetic configuration and must never load local credentials.
+if (process.env.NODE_ENV !== "test") {
+  require("dotenv").config({ path: path.join(__dirname, ".env") });
+}
+
+if (process.env.NODE_ENV === "production" && (process.env.SESSION_SECRET || "").length < 32) {
+  throw new Error("Production SESSION_SECRET must contain at least 32 characters.");
+}
 
 module.exports = {
   port: Number(process.env.PORT || 5000),

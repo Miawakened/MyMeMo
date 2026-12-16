@@ -1,13 +1,11 @@
+import { createAccountSession } from "./accountSession.mjs";
 
-export async function accountApiFetch(url, options = {}) {
-  const response = await fetch(url, {
-    credentials: "include",
-    ...options,
-  });
+const session = createAccountSession(
+  (...args) => fetch(...args),
+  () => window.dispatchEvent(new Event("account-session-expired"))
+);
 
-  if (response.status === 401) {
-    window.dispatchEvent(new Event("account-session-expired"));
-  }
-
-  return response;
-}
+export const accountApiFetch = session.request;
+export const accountSessionVersion = session.current;
+export const advanceAccountSession = session.advance;
+export const assertAccountSession = session.assertCurrent;

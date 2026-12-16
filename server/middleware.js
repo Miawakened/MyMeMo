@@ -1,5 +1,7 @@
 const crypto = require("crypto");
+const { refreshSessionActivity } = require("./sessionActivity");
 const pool = require("./db");
+const { isGuestImportRequest } = require("./jsonBodyParser");
 
 class ApiError extends Error {
   constructor(statusCode, code, message, details) {
@@ -72,7 +74,7 @@ function getSessionToken(req) {
     : null;
 }
 
-async function requireAuth(req, res, next) {
+async function requireAuth(req, res, next, { deferSessionTouch = false } = {}) {
   const rawToken = getSessionToken(req);
 
   if (!rawToken || !/^[a-f0-9]{64}$/.test(rawToken)) {
@@ -86,7 +88,8 @@ async function requireAuth(req, res, next) {
       .digest("hex");
 
     const result = await pool.query(
-      `SELECT u.id, u.email
+      `SELECT u.id, u.email,
+              (s.last_used_at IS NULL OR s.last_used_at <= NOW() - INTERVAL '5 minutes') AS needs_touch
        FROM sessions s
        JOIN users u ON u.id = s.user_id
        WHERE s.token_hash = $1
@@ -99,10 +102,11 @@ async function requireAuth(req, res, next) {
       return next(new ApiError(401, "NOT_SIGNED_IN", "Sign in required."));
     }
 
-    await pool.query(
-      "UPDATE sessions SET last_used_at = NOW() WHERE token_hash = $1",
-      [tokenHash]
-    );
+    if (deferSessionTouch) {
+      req.authSessionHash = tokenHash;
+    } else if (result.rows[0].needs_touch !== false) {
+      await refreshSessionActivity(pool, tokenHash);
+    }
 
     req.user = {
       id: result.rows[0].id,
@@ -120,28 +124,43 @@ function notFoundHandler(req, res, next) {
     new ApiError(
       404,
       "NOT_FOUND",
-      `No API route for ${req.method} ${req.originalUrl}.`
+      "No API route found."
     )
   );
 }
 
 function errorHandler(err, req, res, next) {
   if (res.headersSent) {
-    return next(err);
+    // Do not hand raw exceptions to Express's default handler, which can print
+    // stack traces and error messages to stderr. Close the partial response;
+    // requestLogging records the resulting abort without exposing the error.
+    res.locals.requestLogEvent = "server_error";
+    return res.destroy();
   }
 
   const statusCode = Number(err.statusCode || err.status) || 500;
   const isClientError = statusCode >= 400 && statusCode < 500;
   const isInvalidJson = err.type === "entity.parse.failed";
+  const isOversizedBody = err.type === "entity.too.large" || statusCode === 413;
+  const isGuestImport = isGuestImportRequest(req);
+
+  if (isInvalidJson) res.locals.requestLogEvent = "malformed_request";
+  else if (isOversizedBody) res.locals.requestLogEvent = "request_too_large";
 
   const error = {
     code: isInvalidJson
-      ? "INVALID_JSON"
+      ? isGuestImport ? "INVALID_GUEST_IMPORT_JSON" : "INVALID_JSON"
+      : isGuestImport && isOversizedBody
+        ? "GUEST_IMPORT_TOO_LARGE"
       : isClientError
         ? err.code || "BAD_REQUEST"
         : "INTERNAL_SERVER_ERROR",
     message: isInvalidJson
-      ? "Request body must contain valid JSON."
+      ? isGuestImport
+        ? "Guest import data is malformed. Nothing was imported; your guest data is still saved on this device."
+        : "Request body must contain valid JSON."
+      : isGuestImport && isOversizedBody
+        ? "This guest import exceeds the 10 MB request limit. Nothing was imported; your guest data is still saved on this device."
       : isClientError
         ? err.message
         : "An unexpected server error occurred.",
@@ -149,10 +168,6 @@ function errorHandler(err, req, res, next) {
 
   if (isClientError && err.details) {
     error.details = err.details;
-  }
-
-  if (!isClientError) {
-    console.error(err);
   }
 
   res.status(isInvalidJson ? 400 : statusCode).json({ error });
